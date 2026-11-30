@@ -144,8 +144,24 @@
   .chip.new { background: #ECEEF1; color: var(--ink-soft); }
 
   .sets { margin-top: 11px; display: flex; flex-direction: column; gap: 7px; }
-  .set-row { display: grid; grid-template-columns: 22px 1fr 1fr; gap: 8px; align-items: center; }
-  .set-no { font-family: var(--mono); font-size: 12px; color: var(--ink-faint); font-weight: 700; }
+  .set-row { display: grid; grid-template-columns: 32px 1fr 1fr 40px; gap: 8px; align-items: center; border-radius: 12px; padding: 3px; margin: -3px; transition: background .15s; }
+  .set-row.done { background: var(--up-bg); }
+  .set-no { font-family: var(--mono); font-size: 12px; color: var(--ink-faint); font-weight: 700; text-align: center; }
+  /* Set 1's number doubles as the warm-up switch */
+  .set-wu { width: 30px; height: 30px; margin: 0 auto; display: block; border: 1.5px dashed var(--line); background: transparent; border-radius: 8px;
+    font-family: var(--mono); font-size: 12px; font-weight: 700; color: var(--ink-faint); cursor: pointer; padding: 0; }
+  .set-wu.on { border: 1.5px solid #F3C66B; background: #FDF3DC; color: #9A6400; }
+  /* Done box: empty until tapped */
+  .set-tick { width: 40px; height: 42px; border: 1.5px solid var(--line); background: #FBFBFC; border-radius: 10px; cursor: pointer; padding: 0;
+    display: flex; align-items: center; justify-content: center; }
+  .set-tick svg { width: 20px; height: 20px; fill: none; stroke: #fff; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+  .set-tick.on { background: var(--accent); border-color: var(--accent); }
+  /* kg / lb switch on weighted exercises */
+  .ex-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  .useg { display: inline-flex; border: 1.5px solid var(--line); border-radius: 9px; overflow: hidden; }
+  .useg button { border: none; background: transparent; font-family: var(--mono); font-size: 11.5px; font-weight: 700; color: var(--ink-soft); padding: 5px 9px; cursor: pointer; }
+  .useg button.on { background: var(--ink); color: #fff; }
+  .ex-warm { font-family: var(--mono); font-size: 11.5px; color: var(--ink-faint); margin-top: 2px; }
   .field { position: relative; }
   .field input {
     width: 100%; border: 1.5px solid var(--line); border-radius: 10px;
@@ -157,9 +173,9 @@
     position: absolute; right: 11px; top: 50%; transform: translateY(-50%);
     font-family: var(--mono); font-size: 11px; color: var(--ink-faint); pointer-events: none;
   }
-  .set-head { display: grid; grid-template-columns: 22px 1fr 1fr; gap: 8px; margin-bottom: -2px; }
+  .set-head { display: grid; grid-template-columns: 32px 1fr 1fr 40px; gap: 8px; margin-bottom: -2px; }
   .set-head span { font-family: var(--mono); font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-faint); }
-  .set-head span:first-child { visibility: hidden; }
+  .set-head span:first-child, .set-head span:last-child { text-align: center; }
 
   .setctl { display: flex; gap: 8px; margin-top: 10px; }
   .setbtn {
@@ -564,7 +580,7 @@ const DEFAULT_PLAN = {
   "Upper B": { focus: "Pull — back, biceps, rear delts", ex: [
     { id:"latpull", name:"Lat pulldown", sets:3, lo:8, hi:12, type:"kg" },
     { id:"cablerow", name:"Seated cable row", sets:3, lo:10, hi:12, type:"kg", note:"Sit tall — pull to your stomach without rocking back." },
-    { id:"pressany", name:"Chest or shoulder press", sets:3, lo:10, hi:12, type:"kg", note:"Whichever machine is free." },
+    { id:"pressany", name:"Chest press machine", sets:3, lo:10, hi:12, type:"kg", note:"Seat so handles line up with mid-chest." },
     { id:"facepull", name:"Face pulls", sets:3, lo:15, hi:15, type:"kg", note:"Great for posture if you sit a lot." },
     { id:"bicep", name:"Cable bicep curls", sets:3, lo:10, hi:12, type:"kg" },
   ]},
@@ -582,13 +598,53 @@ function refreshDays() {
   DAYS = Object.keys(plan);
   if (!plan[currentDay]) currentDay = DAYS[0];
 }
+// One-off fix: the old "Chest or shoulder press" slot becomes a single exercise.
+// Only touches that exact name, so it's safe to run on every load. Returns true
+// if it changed anything (the caller then pushes the plan to the sheet).
+function fixPlan(p) {
+  let changed = false;
+  Object.keys(p || {}).forEach(day => (p[day].ex || []).forEach(ex => {
+    if (String(ex.name || "").trim().toLowerCase() === "chest or shoulder press") {
+      ex.name = "Chest press machine";
+      ex.note = "Seat so handles line up with mid-chest.";
+      changed = true;
+    }
+  }));
+  return changed;
+}
+
+// ---------- Weight units ----------
+// Everything is stored in kg. Sets typed in pounds remember u:"lb" so they can
+// be shown back in both units.
+const LB = 0.45359237;                                      // kg per lb
+function round2(n) { return Math.round(n * 100) / 100; }
+function round1(n) { return Math.round(n * 10) / 10; }
+function lbOf(kg) { return Math.round(kg / LB * 2) / 2; }   // nearest 0.5 lb
+function toKg(v, unit) {
+  const n = parseFloat(String(v).replace(",", "."));
+  if (isNaN(n)) return "";
+  return round2(unit === "lb" ? n * LB : n);
+}
+// "45 kg", or "100 lb (45.4 kg)" for a set done in pounds
+function wText(x) {
+  if (!x || x.w === "" || x.w == null || isNaN(+x.w)) return "–";
+  return x.u === "lb" ? `${lbOf(+x.w)} lb (${round1(+x.w)} kg)` : `${round1(+x.w)} kg`;
+}
+// Short form for History: as it was entered
+function wShort(x) {
+  if (!x || x.w === "" || x.w == null || isNaN(+x.w)) return "–";
+  return x.u === "lb" ? lbOf(+x.w) + "lb" : String(round1(+x.w));
+}
+function workingSets(sets) { return (sets || []).filter(x => x && !x.wu); }
 
 // ---------- State ----------
 let data = { sessions: [] };
 let exNameById = {};   // exercise id -> display name, learned from the Log on sync
 let currentDay = "Lower A";
 let currentTab = "home";
-let draft = {};   // { exId: [{w, r}, ...] }
+let draft = {};   // { exId: [{w, r, done, wu}, ...] } — w as typed, in draftUnit[exId]
+let draftUnit = {};      // { exId: "kg" | "lb" } — weight unit for each exercise in the Log
+let saveArmed = false;   // second tap on Save confirms when some filled-in sets aren't ticked
 let draftDirty = false;  // has the user typed into the current draft?
 let logPicked = false;   // Log tab: has a routine been chosen yet? (routine list shows until then)
 let histDeleteKey = null; // History: "date|day" of the workout asking "delete?"
@@ -603,6 +659,7 @@ async function load() {
   if (!data.sessions) data.sessions = [];
   if (data.plan && Object.keys(data.plan).length) plan = data.plan;
   else data.plan = plan;     // first run / upgrade: store the editable plan
+  if (fixPlan(plan)) { data.plan = plan; await persist(); pushPlanToSheet(); }
   refreshDays();
   if (!data.seeded) {
     data.seeded = true;
@@ -663,6 +720,7 @@ function applyLogAndPlan(payload) {
     if (remote && Object.keys(remote).length && JSON.stringify(remote) !== JSON.stringify(plan)) {
       plan = remote; data.plan = plan;
     }
+    if (fixPlan(plan)) { data.plan = plan; pushPlanToSheet(); }
   } else {
     pushPlanToSheet();   // seed the sheet from this device
   }
@@ -719,12 +777,17 @@ function reconstructSessions(rows) {
     const wRaw = r[4], rRaw = r[5];
     const w = (wRaw === "BW" || wRaw === "" || wRaw == null || isNaN(+wRaw)) ? "" : +wRaw;
     const reps = (rRaw === "" || rRaw == null || isNaN(+rRaw)) ? "" : +rRaw;
+    const wu = String(r[6] == null ? "" : r[6]).trim().toUpperCase() === "W" || r[6] === true;
+    const u = String(r[7] == null ? "" : r[7]).trim().toLowerCase() === "lb" ? "lb" : "kg";
     const key = date + "|" + day;
     if (!map[key]) map[key] = { date, day, ex: {} };
     const id = resolveExId(day, name);
     exNameById[id] = name;
     if (!map[key].ex[id]) map[key].ex[id] = [];
-    map[key].ex[id][setNo - 1] = { w, r: reps };
+    const set = { w, r: reps };
+    if (wu && setNo === 1) set.wu = true;      // only the first set can be a warm-up
+    if (u === "lb") set.u = "lb";
+    map[key].ex[id][setNo - 1] = set;
   }
   return Object.keys(map).map(k => {
     const s = map[k];
@@ -794,16 +857,18 @@ function lastSession(day) {
 function unitLabel(ex) { return ex.type === "sec" ? "sec" : (ex.type === "bw" ? "reps" : "kg"); }
 
 // Suggestion based on the last time this exercise was done
-function suggestion(ex, sets) {
-  if (!sets || !sets.length) return { cls:"new", text:"First time — start light" };
-  const reps = sets.map(s => +s.r || 0);
+// (warm-ups don't count; the weight step follows the unit you're logging in)
+function suggestion(ex, sets, unit) {
+  const work = workingSets(sets).filter(s => s.r !== "" && s.r != null);
+  if (!work.length) return { cls:"new", text:"First time — start light" };
+  const reps = work.map(s => +s.r || 0);
   const allTop = reps.every(r => r >= ex.hi);
   const allMin = reps.every(r => r >= ex.lo);
   if (ex.type === "bw" || ex.type === "sec") {
     return allTop ? { cls:"up", text:"Solid — add a set or hold longer" }
                   : { cls:"hold", text:"Repeat — build the time" };
   }
-  if (allTop) return { cls:"up", text:"Ready to add weight (≈+2.5 kg)" };
+  if (allTop) return { cls:"up", text: unit === "lb" ? "Ready to add weight (≈+5 lb)" : "Ready to add weight (≈+2.5 kg)" };
   if (allMin) return { cls:"hold", text:"Hold weight — push the top reps" };
   return { cls:"hold", text:"Hold weight — chase the rep target" };
 }
@@ -829,23 +894,31 @@ function lastForExercise(ex) {
   }
   return null;
 }
-// "Last · Sat 10 Oct  40 kg × 10, 10, 12"
+// "Last · Sat 10 Oct  40 kg × 10, 10, 12"  (pounds: "100 lb (45.4 kg) × …")
+// plus a separate "Warm-up …" line when set 1 was a warm-up
+function setsText(ex, sets) {
+  if (ex.type === "kg") {
+    const ws = sets.map(wText);
+    return ws.every(w => w === ws[0])
+      ? `${ws[0]} × ${sets.map(x => x.r).join(", ")}`
+      : sets.map((x, i) => `${ws[i]} × ${x.r}`).join(" · ");
+  }
+  if (ex.type === "sec") return sets.map(x => x.r + "s").join(", ");
+  return sets.map(x => x.r).join(", ") + " reps";
+}
 function lastLineHtml(ex, last) {
   if (!last) return "";
   const done = last.sets.filter(x => x && x.r !== "" && x.r != null);
+  const warm = done.filter(x => x.wu), work = done.filter(x => !x.wu);
   if (!done.length) return "";
-  let txt;
-  if (ex.type === "kg") {
-    const ws = done.map(x => (x.w === "" || x.w == null) ? "–" : String(x.w));
-    txt = ws.every(w => w === ws[0])
-      ? `${ws[0]} kg × ${done.map(x => x.r).join(", ")}`
-      : done.map((x, i) => `${ws[i]} kg × ${x.r}`).join(" · ");
-  } else if (ex.type === "sec") {
-    txt = done.map(x => x.r + "s").join(", ");
-  } else {
-    txt = done.map(x => x.r).join(", ") + " reps";
-  }
-  return `<div class="ex-last"><span>Last · ${prettyDate(last.date)}</span> ${escHtml(txt)}</div>`;
+  let h = `<div class="ex-last"><span>Last · ${prettyDate(last.date)}</span> ${work.length ? escHtml(setsText(ex, work)) : "warm-up only"}</div>`;
+  if (warm.length) h += `<div class="ex-warm">Warm-up ${escHtml(setsText(ex, warm))}</div>`;
+  return h;
+}
+// The unit this exercise was last logged in (pounds if any working set was)
+function lastUnit(ex) {
+  const last = lastForExercise(ex);
+  return last && last.sets.some(x => x && x.u === "lb") ? "lb" : "kg";
 }
 // Every exercise in a session: current-plan order first, then any that have
 // since been removed from the routine (so their history is never lost).
@@ -858,36 +931,44 @@ function sessionExercises(s) {
   });
   return out;
 }
-// Flat Log rows for the sheet / CSV: [date, day, exercise, set, weight, reps]
+// Flat Log rows for the sheet / CSV:
+// [date, day, exercise, set, weight_kg, reps, warmup ("W"), unit ("lb" or blank = kg)]
 function sessionRows() {
   const rows = [];
   data.sessions.forEach(s => {
     sessionExercises(s).forEach(ex => {
-      s.ex[ex.id].forEach((x, i) => rows.push([s.date, s.day, ex.name, i+1, ex.type==="kg"?(x.w||""):"BW", x.r||""]));
+      s.ex[ex.id].forEach((x, i) => rows.push([s.date, s.day, ex.name, i+1,
+        ex.type==="kg"?(x.w===""||x.w==null?"":x.w):"BW", x.r===""||x.r==null?"":x.r,
+        (i === 0 && x.wu) ? "W" : "", (ex.type==="kg" && x.u==="lb") ? "lb" : ""]));
     });
   });
   return rows;
 }
 
-// ---------- Build draft for a day (prefilled from the last time each exercise was done) ----------
+// ---------- Build draft for a day ----------
+// Boxes start empty — the "Last" line shows what was done before. The set count
+// and whether set 1 was a warm-up carry over from last time.
 function rowsForExercise(day, ex) {
   const last = lastForExercise(ex);
   const prev = last && last.sets;
-  const n = prev ? prev.length : ex.sets;
+  const n = prev && prev.length ? prev.length : ex.sets;
   const out = [];
-  for (let i = 0; i < n; i++) { const pp = prev && prev[i]; out.push({ w: pp ? pp.w : "", r: pp ? pp.r : "" }); }
+  for (let i = 0; i < n; i++) out.push({ w: "", r: "", done: false, wu: !!(i === 0 && prev && prev[0] && prev[0].wu) });
   return out;
 }
 function buildDraft(day) {
-  draft = {};
-  draftDirty = false;
-  plan[day].ex.forEach(ex => { draft[ex.id] = rowsForExercise(day, ex); });
+  draft = {}; draftUnit = {};
+  draftDirty = false; saveArmed = false;
+  plan[day].ex.forEach(ex => { draft[ex.id] = rowsForExercise(day, ex); draftUnit[ex.id] = lastUnit(ex); });
 }
 // Keep the in-progress draft in step with plan edits without wiping typed values
 function reconcileDraft(day) {
   const ids = new Set(plan[day].ex.map(e => e.id));
-  Object.keys(draft).forEach(k => { if (!ids.has(k)) delete draft[k]; });
-  plan[day].ex.forEach(ex => { if (!draft[ex.id]) draft[ex.id] = rowsForExercise(day, ex); });
+  Object.keys(draft).forEach(k => { if (!ids.has(k)) { delete draft[k]; delete draftUnit[k]; } });
+  plan[day].ex.forEach(ex => {
+    if (!draft[ex.id]) draft[ex.id] = rowsForExercise(day, ex);
+    if (!draftUnit[ex.id]) draftUnit[ex.id] = lastUnit(ex);
+  });
 }
 
 // ---------- Render ----------
@@ -1065,7 +1146,7 @@ function exerciseProgressData() {
   data.sessions.slice().sort((a, b) => a.date.localeCompare(b.date)).forEach(s => {
     Object.keys(s.ex || {}).forEach(id => {
       const sets = s.ex[id]; if (!sets || !sets.length) return;
-      const dayMax = Math.max(...sets.map(x => +x.w || 0));
+      const dayMax = round1(Math.max(0, ...workingSets(sets).map(x => +x.w || 0)));   // warm-ups don't count
       if (!(dayMax > 0)) return;   // skip bodyweight / timed exercises
       const name = exNameById[id] || nameFromPlan(id) || id;
       if (!byName[name]) byName[name] = { name, hist: [] };
@@ -1086,7 +1167,7 @@ function exerciseProgressHtml() {
   if (!prog.length) return "";
   let h = `<div class="seclabel">${ic("dumbbell")}Working weight by exercise</div>`;
   prog.forEach((p, i) => {
-    const latest = p.hist[p.hist.length - 1].w;
+    const latest = round1(p.hist[p.hist.length - 1].w);
     const pts = p.hist.slice(-14).map(x => ({ label: prettyShort(x.date), value: x.w }));
     h += `<div class="excol">
       <button class="exhead" data-exkey="${i}">
@@ -1555,66 +1636,120 @@ function renderLog() {
 
   dp.ex.forEach(ex => {
     const last = lastForExercise(ex);
-    const sug = suggestion(ex, last && last.sets);
+    const showWeight = ex.type === "kg";
+    const wUnit = showWeight ? (draftUnit[ex.id] || "kg") : "";
+    const sug = suggestion(ex, last && last.sets, wUnit);
     const targetStr = ex.type === "sec"
       ? `${ex.sets} × ${ex.lo}–${ex.hi}s`
       : (ex.lo === ex.hi ? `${ex.sets} × ${ex.lo}` : `${ex.sets} × ${ex.lo}–${ex.hi}`);
     const u = unitLabel(ex);
-    const showWeight = ex.type === "kg";
+    const repLbl = u === "kg" ? "reps" : u;
+    const eid = escAttr(ex.id);
 
-    let rows = `<div class="set-head"><span></span><span>${showWeight?"weight":"&nbsp;"}</span><span>${u==="kg"?"reps":u}</span></div>`;
+    let rows = `<div class="set-head"><span>set</span><span>${showWeight?"weight":"&nbsp;"}</span><span>${repLbl}</span><span>done</span></div>`;
     draft[ex.id].forEach((s, i) => {
-      rows += `<div class="set-row">
-        <div class="set-no">${i+1}</div>
+      const no = i === 0
+        ? `<button class="set-wu${s.wu ? " on" : ""}" data-wu="${eid}" aria-label="Warm-up set">${s.wu ? "W" : "1"}</button>`
+        : `<div class="set-no" data-no="${eid}" data-i="${i}">${setLabel(ex.id, i)}</div>`;
+      rows += `<div class="set-row${s.done ? " done" : ""}" id="sr-${eid}-${i}">
+        ${no}
         ${showWeight
-          ? `<div class="field"><input inputmode="decimal" data-ex="${ex.id}" data-i="${i}" data-k="w" value="${s.w}" placeholder="–"><span class="unit">kg</span></div>`
+          ? `<div class="field"><input inputmode="decimal" data-ex="${eid}" data-i="${i}" data-k="w" value="${escAttr(String(s.w))}" placeholder="–"><span class="unit">${wUnit}</span></div>`
           : `<div class="field"><input value="BW" disabled style="color:var(--ink-faint)"></div>`}
-        <div class="field"><input inputmode="numeric" data-ex="${ex.id}" data-i="${i}" data-k="r" value="${s.r}" placeholder="–"><span class="unit">${u==="kg"?"reps":u}</span></div>
+        <div class="field"><input inputmode="numeric" data-ex="${eid}" data-i="${i}" data-k="r" value="${escAttr(String(s.r))}" placeholder="–"><span class="unit">${repLbl}</span></div>
+        <button class="set-tick${s.done ? " on" : ""}" data-tick="${eid}" data-i="${i}" aria-label="Set done">${s.done ? TICK_SVG : ""}</button>
       </div>`;
     });
 
+    const seg = showWeight
+      ? `<span class="useg"><button data-unit="${eid}" data-u="kg" class="${wUnit === "kg" ? "on" : ""}">kg</button><button data-unit="${eid}" data-u="lb" class="${wUnit === "lb" ? "on" : ""}">lb</button></span>`
+      : "";
     html += `<div class="ex">
-      <div class="ex-top"><div class="ex-name">${ex.name}</div><div class="ex-target">${targetStr}</div></div>
-      ${ex.note ? `<div class="ex-note">${ex.note}</div>` : ""}
+      <div class="ex-top"><div class="ex-name">${escHtml(ex.name)}</div><div class="ex-right"><div class="ex-target">${targetStr}</div>${seg}</div></div>
+      ${ex.note ? `<div class="ex-note">${escHtml(ex.note)}</div>` : ""}
       ${lastLineHtml(ex, last)}
       <span class="chip ${sug.cls}">${sug.text}</span>
       <div class="sets">${rows}</div>
       <div class="setctl">
-        <button class="setbtn rem" data-rem="${ex.id}" ${draft[ex.id].length<=1?"disabled":""}>− Remove set</button>
-        <button class="setbtn add" data-add="${ex.id}">+ Add set</button>
+        <button class="setbtn rem" data-rem="${eid}" ${draft[ex.id].length<=1?"disabled":""}>− Remove set</button>
+        <button class="setbtn add" data-add="${eid}">+ Add set</button>
       </div>
     </div>`;
   });
 
   view.innerHTML = html;
 
+  const touched = () => { draftDirty = true; saveArmed = false; const h = document.getElementById("saveHint"); if (h) h.textContent = ""; };
   document.getElementById("logBack").onclick = () => { logPicked = false; render(); window.scrollTo(0, 0); };
   view.querySelectorAll("input[data-ex]").forEach(inp => {
-    inp.oninput = () => { draft[inp.dataset.ex][+inp.dataset.i][inp.dataset.k] = inp.value; draftDirty = true; };
+    inp.oninput = () => { draft[inp.dataset.ex][+inp.dataset.i][inp.dataset.k] = inp.value; touched(); };
+  });
+  // Done box: tick / untick in place (no redraw, so the page doesn't jump)
+  view.querySelectorAll("[data-tick]").forEach(b => b.onclick = () => {
+    const s = draft[b.dataset.tick][+b.dataset.i];
+    s.done = !s.done;
+    b.classList.toggle("on", s.done);
+    b.innerHTML = s.done ? TICK_SVG : "";
+    const row = b.closest(".set-row"); if (row) row.classList.toggle("done", s.done);
+    touched();
+  });
+  // Set 1's number: switch warm-up on / off, then renumber the sets below
+  view.querySelectorAll("[data-wu]").forEach(b => b.onclick = () => {
+    const id = b.dataset.wu, s = draft[id][0];
+    s.wu = !s.wu;
+    b.classList.toggle("on", s.wu);
+    b.textContent = s.wu ? "W" : "1";
+    view.querySelectorAll("[data-no]").forEach(el => { if (el.dataset.no === id) el.textContent = setLabel(id, +el.dataset.i); });
+    touched();
+  });
+  // kg / lb: relabels what you type (it doesn't convert numbers already typed)
+  view.querySelectorAll("[data-unit]").forEach(b => b.onclick = () => {
+    if (draftUnit[b.dataset.unit] === b.dataset.u) return;
+    draftUnit[b.dataset.unit] = b.dataset.u; touched(); render();
   });
   view.querySelectorAll("[data-add]").forEach(b => b.onclick = () => {
-    draft[b.dataset.add].push({ w:"", r:"" }); draftDirty = true; render();
+    draft[b.dataset.add].push({ w:"", r:"", done:false, wu:false }); touched(); render();
   });
   view.querySelectorAll("[data-rem]").forEach(b => b.onclick = () => {
     const arr = draft[b.dataset.rem];
-    if (arr.length > 1) { arr.pop(); draftDirty = true; render(); }
+    if (arr.length > 1) { arr.pop(); touched(); render(); }
   });
+}
+const TICK_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+// Set numbers: if set 1 is a warm-up it shows "W" and the working sets start at 1
+function setLabel(exId, i) {
+  const wu = draft[exId] && draft[exId][0] && draft[exId][0].wu;
+  return String(wu ? i : i + 1);
 }
 
 async function saveSession() {
   if (!logPicked || !plan[currentDay]) return;
-  const exObj = {};
-  let any = false;
-  plan[currentDay].ex.forEach(ex => {
-    exObj[ex.id] = draft[ex.id].map(s => {
-      const w = ex.type === "kg" ? (s.w === "" ? "" : +s.w) : 0;
-      const r = s.r === "" ? "" : +s.r;
-      if (r !== "") any = true;
-      return { w, r };
-    });
-  });
   const hint = document.getElementById("saveHint");
-  if (!any) { hint.textContent = "Enter at least one set first."; return; }
+  const exObj = {};
+  let any = false, unticked = 0, missing = null;
+  const filled = v => String(v == null ? "" : v).trim() !== "";
+  plan[currentDay].ex.forEach(ex => {
+    const unit = ex.type === "kg" ? (draftUnit[ex.id] || "kg") : "";
+    const sets = [];
+    draft[ex.id].forEach((s, i) => {
+      if (!s.done) { if (filled(s.r) || (ex.type === "kg" && filled(s.w))) unticked++; return; }
+      const r = parseFloat(String(s.r).replace(",", "."));
+      if (isNaN(r)) { if (!missing) missing = `${ex.name}, set ${(i === 0 && s.wu) ? "W" : setLabel(ex.id, i)}`; return; }
+      const set = { w: ex.type === "kg" ? toKg(s.w, unit) : 0, r };
+      if (i === 0 && s.wu) set.wu = true;
+      if (unit === "lb") set.u = "lb";
+      sets.push(set);
+    });
+    if (sets.length) { exObj[ex.id] = sets; any = true; }   // only exercises you actually did
+  });
+  if (missing) { hint.textContent = `Add reps for ${missing}, or untick it.`; saveArmed = false; return; }
+  if (!any) { hint.textContent = "Tick the sets you've done first."; saveArmed = false; return; }
+  if (unticked && !saveArmed) {
+    saveArmed = true;
+    hint.textContent = `${unticked} set${unticked > 1 ? "s have" : " has"} numbers but no tick and won't be saved. Tap Save again to save without ${unticked > 1 ? "them" : "it"}.`;
+    return;
+  }
+  saveArmed = false;
 
   // Replace a same-day same-type entry made today, else append
   const today = isoToday();
@@ -1641,10 +1776,11 @@ function renderHistory() {
     let body = "";
     sessionExercises(s).forEach(ex => {
       const sets = s.ex[ex.id];
-      const val = sets.map(x => {
-        if (ex.type === "kg") return `${x.w||"–"}×${x.r||"–"}`;
-        if (ex.type === "sec") return `${x.r||"–"}s`;
-        return `${x.r||"–"}`;
+      const val = sets.map((x, i) => {
+        const w = (i === 0 && x.wu) ? "W " : "";
+        if (ex.type === "kg") return `${w}${wShort(x)}×${x.r===""||x.r==null?"–":x.r}`;
+        if (ex.type === "sec") return `${w}${x.r||"–"}s`;
+        return `${w}${x.r||"–"}`;
       }).join("  ");
       body += `<div class="hex"><span class="hn">${escHtml(ex.name)}</span><span class="hv">${val}</span></div>`;
     });
@@ -1749,7 +1885,7 @@ function dashSessions() {
     if (dp) dp.ex.forEach(ex => {
       if (ex.type !== "kg") return;
       const sets = s.ex[ex.id]; if (!sets) return;
-      sets.forEach(x => { vol += (+x.w || 0) * (+x.r || 0); });
+      workingSets(sets).forEach(x => { vol += (+x.w || 0) * (+x.r || 0); });   // warm-ups don't count
     });
     return { date: s.date, day: s.day, volume: vol };
   }).sort((a,b) => a.date.localeCompare(b.date));
