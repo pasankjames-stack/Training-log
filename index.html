@@ -2311,7 +2311,7 @@ async function onMealPhoto(e) {
   mealStage = "detecting";
   renderMeals();
   postDetect(b64, pendingTs);
-  pollDetect(pendingTs, 6);
+  pollDetect(pendingTs, 16);   // ~40 s: the bigger model takes longer to look at the photo
 }
 
 // Manual entry — skip the photo/detect step and go straight to the
