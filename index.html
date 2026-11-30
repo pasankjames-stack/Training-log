@@ -162,6 +162,20 @@
   .useg button { border: none; background: transparent; font-family: var(--mono); font-size: 11.5px; font-weight: 700; color: var(--ink-soft); padding: 5px 9px; cursor: pointer; }
   .useg button.on { background: var(--ink); color: #fff; }
   .ex-warm { font-family: var(--mono); font-size: 11.5px; color: var(--ink-faint); margin-top: 2px; }
+  /* Timed cardio: min · sec · (distance) · done */
+  .set-row.time2, .set-head.time2 { grid-template-columns: 1fr 1fr 40px; }
+  .set-row.time3, .set-head.time3 { grid-template-columns: 1fr 1fr 1.2fr 40px; }
+  .set-head.time2 span:first-child, .set-head.time3 span:first-child { text-align: left; }
+  /* Routines: reorderable exercise list */
+  .edlist { display: flex; flex-direction: column; gap: 7px; }
+  .edex { background: var(--card); border-radius: 13px; box-shadow: var(--shadow); border: 1.5px solid transparent; transition: transform .12s, border-color .12s; }
+  .edex.dragging { border-color: var(--accent); transform: scale(1.02); position: relative; z-index: 2; }
+  .edex-row { display: flex; align-items: center; gap: 10px; padding: 11px 12px 11px 6px; }
+  .edex-h { width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; color: var(--ink-faint); font-size: 20px; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; flex-shrink: 0; }
+  .edex-name { flex: 1; min-width: 0; border: none; background: transparent; text-align: left; font-family: var(--display); font-weight: 700; font-size: 14.5px; color: var(--ink); cursor: pointer; padding: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .edex-meta { font-family: var(--mono); font-size: 11px; color: var(--ink-faint); white-space: nowrap; }
+  .edex .excard { box-shadow: none; margin: 0; border-top: 1px solid var(--line); border-radius: 0 0 13px 13px; }
+  .edhint { font-size: 11.5px; color: var(--ink-faint); text-align: center; margin: 8px 0 2px; }
   .field { position: relative; }
   .field input {
     width: 100%; border: 1.5px solid var(--line); border-radius: 10px;
@@ -601,12 +615,27 @@ function refreshDays() {
 // One-off fix: the old "Chest or shoulder press" slot becomes a single exercise.
 // Only touches that exact name, so it's safe to run on every load. Returns true
 // if it changed anything (the caller then pushes the plan to the sheet).
+// Also turns cardio machines added before timed exercises existed into "time"
+// exercises (minutes, plus distance where the machine shows one).
+const TIMED_CARDIO = {
+  "treadmill run": [20, 30, "km"], "treadmill incline walk": [20, 30, "km"],
+  "stationary bike": [20, 30, "km"], "assault / air bike": [5, 15, "km"],
+  "elliptical": [20, 30, "km"], "rowing machine": [10, 20, "m"],
+  "ski erg": [5, 15, "m"], "stair climber": [10, 20, ""],
+};
 function fixPlan(p) {
   let changed = false;
   Object.keys(p || {}).forEach(day => (p[day].ex || []).forEach(ex => {
-    if (String(ex.name || "").trim().toLowerCase() === "chest or shoulder press") {
+    const nm = String(ex.name || "").trim().toLowerCase();
+    if (nm === "chest or shoulder press") {
       ex.name = "Chest press machine";
       ex.note = "Seat so handles line up with mid-chest.";
+      changed = true;
+    }
+    const t = TIMED_CARDIO[nm];
+    if (t && ex.type !== "time") {
+      ex.type = "time"; ex.sets = 1; ex.lo = t[0]; ex.hi = t[1]; ex.dist = t[2];
+      if (/^time in seconds\.?$/i.test(ex.note || "")) ex.note = "";
       changed = true;
     }
   }));
@@ -636,6 +665,27 @@ function wShort(x) {
   return x.u === "lb" ? lbOf(+x.w) + "lb" : String(round1(+x.w));
 }
 function workingSets(sets) { return (sets || []).filter(x => x && !x.wu); }
+
+// ---------- Timed cardio ----------
+// Time is stored in seconds (in the reps column); distance in km (km or m on screen).
+function durText(secs) {                    // "25 min", "12 min 30 s", "45 s"
+  secs = Math.round(+secs || 0);
+  const m = Math.floor(secs / 60), s = secs % 60;
+  if (!m) return s + " s";
+  return s ? `${m} min ${s} s` : `${m} min`;
+}
+function durShort(secs) {                   // "25:00"
+  secs = Math.round(+secs || 0);
+  return Math.floor(secs / 60) + ":" + String(secs % 60).padStart(2, "0");
+}
+function hasDist(x) { return x && x.dist !== "" && x.dist != null && !isNaN(+x.dist) && +x.dist > 0; }
+function distText(km, unit) {               // "2.4 km" or "2,500 m"
+  return unit === "m" ? Math.round(km * 1000).toLocaleString() + " m" : round2(+km) + " km";
+}
+function distFor(id) {
+  for (const k of DAYS) { const f = plan[k].ex.find(e => e.id === id); if (f) return f.dist || ""; }
+  return "";
+}
 
 // ---------- State ----------
 let data = { sessions: [] };
@@ -787,6 +837,8 @@ function reconstructSessions(rows) {
     const set = { w, r: reps };
     if (wu && setNo === 1) set.wu = true;      // only the first set can be a warm-up
     if (u === "lb") set.u = "lb";
+    const dRaw = r[8];
+    if (dRaw !== "" && dRaw != null && !isNaN(+dRaw) && +dRaw > 0) set.dist = +dRaw;   // km
     map[key].ex[id][setNo - 1] = set;
   }
   return Object.keys(map).map(k => {
@@ -854,11 +906,17 @@ function lastSession(day) {
   const list = data.sessions.filter(s => s.day === day);
   return list.length ? list[list.length - 1] : null;
 }
-function unitLabel(ex) { return ex.type === "sec" ? "sec" : (ex.type === "bw" ? "reps" : "kg"); }
+function unitLabel(ex) { return ex.type === "time" ? "min" : ex.type === "sec" ? "sec" : (ex.type === "bw" ? "reps" : "kg"); }
 
 // Suggestion based on the last time this exercise was done
 // (warm-ups don't count; the weight step follows the unit you're logging in)
 function suggestion(ex, sets, unit) {
+  if (ex.type === "time") {
+    const secs = Math.max(0, ...(sets || []).map(x => (x && +x.r) || 0));
+    if (!secs) return { cls:"new", text:"First time — start easy" };
+    return secs >= ex.hi * 60 ? { cls:"up", text:"Solid — go a bit longer or harder" }
+                              : { cls:"hold", text:"Build up the time" };
+  }
   const work = workingSets(sets).filter(s => s.r !== "" && s.r != null);
   if (!work.length) return { cls:"new", text:"First time — start light" };
   const reps = work.map(s => +s.r || 0);
@@ -897,6 +955,10 @@ function lastForExercise(ex) {
 // "Last · Sat 10 Oct  40 kg × 10, 10, 12"  (pounds: "100 lb (45.4 kg) × …")
 // plus a separate "Warm-up …" line when set 1 was a warm-up
 function setsText(ex, sets) {
+  if (ex.type === "time") {
+    const du = ex.dist != null ? ex.dist : distFor(ex.id);
+    return sets.map(x => durText(x.r) + (hasDist(x) ? " · " + distText(x.dist, du) : "")).join(", ");
+  }
   if (ex.type === "kg") {
     const ws = sets.map(wText);
     return ws.every(w => w === ws[0])
@@ -932,14 +994,16 @@ function sessionExercises(s) {
   return out;
 }
 // Flat Log rows for the sheet / CSV:
-// [date, day, exercise, set, weight_kg, reps, warmup ("W"), unit ("lb" or blank = kg)]
+// [date, day, exercise, set, weight_kg, reps (seconds for timed cardio), warmup ("W"),
+//  unit ("lb" or blank = kg), distance_km (timed cardio only)]
 function sessionRows() {
   const rows = [];
   data.sessions.forEach(s => {
     sessionExercises(s).forEach(ex => {
       s.ex[ex.id].forEach((x, i) => rows.push([s.date, s.day, ex.name, i+1,
-        ex.type==="kg"?(x.w===""||x.w==null?"":x.w):"BW", x.r===""||x.r==null?"":x.r,
-        (i === 0 && x.wu) ? "W" : "", (ex.type==="kg" && x.u==="lb") ? "lb" : ""]));
+        ex.type==="kg"?(x.w===""||x.w==null?"":x.w):(ex.type==="time"?"":"BW"), x.r===""||x.r==null?"":x.r,
+        (i === 0 && x.wu) ? "W" : "", (ex.type==="kg" && x.u==="lb") ? "lb" : "",
+        hasDist(x) ? x.dist : ""]));
     });
   });
   return rows;
@@ -949,6 +1013,7 @@ function sessionRows() {
 // Boxes start empty — the "Last" line shows what was done before. The set count
 // and whether set 1 was a warm-up carry over from last time.
 function rowsForExercise(day, ex) {
+  if (ex.type === "time") return [{ m: "", s: "", d: "", done: false }];   // one time entry, no sets
   const last = lastForExercise(ex);
   const prev = last && last.sets;
   const n = prev && prev.length ? prev.length : ex.sets;
@@ -1146,10 +1211,13 @@ function exerciseProgressData() {
   data.sessions.slice().sort((a, b) => a.date.localeCompare(b.date)).forEach(s => {
     Object.keys(s.ex || {}).forEach(id => {
       const sets = s.ex[id]; if (!sets || !sets.length) return;
-      const dayMax = round1(Math.max(0, ...workingSets(sets).map(x => +x.w || 0)));   // warm-ups don't count
-      if (!(dayMax > 0)) return;   // skip bodyweight / timed exercises
+      const timed = typeFor(id) === "time";
+      const dayMax = timed
+        ? round1(Math.max(0, ...sets.map(x => +x.r || 0)) / 60)                   // minutes
+        : round1(Math.max(0, ...workingSets(sets).map(x => +x.w || 0)));          // warm-ups don't count
+      if (!(dayMax > 0)) return;   // skip bodyweight / holds
       const name = exNameById[id] || nameFromPlan(id) || id;
-      if (!byName[name]) byName[name] = { name, hist: [] };
+      if (!byName[name]) byName[name] = { name, hist: [], unit: timed ? "min" : "kg" };
       // if the same exercise was trained twice on one date, keep the heavier
       const h = byName[name].hist;
       const existing = h.find(x => x.date === s.date);
@@ -1165,16 +1233,16 @@ function exerciseProgressData() {
 function exerciseProgressHtml() {
   const prog = exerciseProgressData();
   if (!prog.length) return "";
-  let h = `<div class="seclabel">${ic("dumbbell")}Working weight by exercise</div>`;
+  let h = `<div class="seclabel">${ic("dumbbell")}Progress by exercise</div>`;
   prog.forEach((p, i) => {
     const latest = round1(p.hist[p.hist.length - 1].w);
     const pts = p.hist.slice(-14).map(x => ({ label: prettyShort(x.date), value: x.w }));
     h += `<div class="excol">
       <button class="exhead" data-exkey="${i}">
         <span class="exh-name">${escHtml(p.name)}</span>
-        <span class="exh-w">${latest} kg \u203a</span>
+        <span class="exh-w">${latest} ${p.unit} \u203a</span>
       </button>
-      <div class="exbody" id="exb-${i}">${scatterChart(pts, { zeroBase: false, unit: " kg", empty: "No data yet." })}</div>
+      <div class="exbody" id="exb-${i}">${scatterChart(pts, { zeroBase: false, unit: " " + p.unit, empty: "No data yet." })}</div>
     </div>`;
   });
   return h;
@@ -1636,6 +1704,7 @@ function renderLog() {
 
   dp.ex.forEach(ex => {
     const last = lastForExercise(ex);
+    if (ex.type === "time") { html += timeCardHtml(ex, last); return; }
     const showWeight = ex.type === "kg";
     const wUnit = showWeight ? (draftUnit[ex.id] || "kg") : "";
     const sug = suggestion(ex, last && last.sets, wUnit);
@@ -1715,6 +1784,27 @@ function renderLog() {
     if (arr.length > 1) { arr.pop(); touched(); render(); }
   });
 }
+// Timed cardio card: minutes, seconds, distance (if the machine has one), done box
+function timeCardHtml(ex, last) {
+  const eid = escAttr(ex.id), s = draft[ex.id][0], du = ex.dist || "";
+  const sug = suggestion(ex, last && last.sets, "");
+  const target = ex.lo === ex.hi ? `${ex.lo} min` : `${ex.lo}–${ex.hi} min`;
+  const cols = du ? "time3" : "time2";
+  const fld = (k, mode, unit) => `<div class="field"><input inputmode="${mode}" data-ex="${eid}" data-i="0" data-k="${k}" value="${escAttr(String(s[k] == null ? "" : s[k]))}" placeholder="–"><span class="unit">${unit}</span></div>`;
+  return `<div class="ex">
+    <div class="ex-top"><div class="ex-name">${escHtml(ex.name)}</div><div class="ex-right"><div class="ex-target">${target}</div></div></div>
+    ${ex.note ? `<div class="ex-note">${escHtml(ex.note)}</div>` : ""}
+    ${lastLineHtml(ex, last)}
+    <span class="chip ${sug.cls}">${sug.text}</span>
+    <div class="sets">
+      <div class="set-head ${cols}"><span>min</span><span>sec</span>${du ? "<span>distance</span>" : ""}<span>done</span></div>
+      <div class="set-row ${cols}${s.done ? " done" : ""}">
+        ${fld("m", "numeric", "min")}${fld("s", "numeric", "sec")}${du ? fld("d", "decimal", du) : ""}
+        <button class="set-tick${s.done ? " on" : ""}" data-tick="${eid}" data-i="0" aria-label="Done">${s.done ? TICK_SVG : ""}</button>
+      </div>
+    </div>
+  </div>`;
+}
 const TICK_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
 // Set numbers: if set 1 is a warm-up it shows "W" and the working sets start at 1
 function setLabel(exId, i) {
@@ -1729,12 +1819,24 @@ async function saveSession() {
   let any = false, unticked = 0, missing = null;
   const filled = v => String(v == null ? "" : v).trim() !== "";
   plan[currentDay].ex.forEach(ex => {
+    if (ex.type === "time") {
+      const s = draft[ex.id][0];
+      if (!s.done) { if (filled(s.m) || filled(s.s) || filled(s.d)) unticked++; return; }
+      const num = v => { const n = parseFloat(String(v == null ? "" : v).replace(",", ".")); return isNaN(n) ? 0 : n; };
+      const secs = Math.round(num(s.m) * 60 + num(s.s));
+      if (!(secs > 0)) { if (!missing) missing = `Add a time for ${ex.name}, or untick it.`; return; }
+      const set = { w: "", r: secs };
+      const dv = num(s.d);
+      if (ex.dist && dv > 0) set.dist = Math.round((ex.dist === "m" ? dv / 1000 : dv) * 1000) / 1000;
+      exObj[ex.id] = [set]; any = true;
+      return;
+    }
     const unit = ex.type === "kg" ? (draftUnit[ex.id] || "kg") : "";
     const sets = [];
     draft[ex.id].forEach((s, i) => {
       if (!s.done) { if (filled(s.r) || (ex.type === "kg" && filled(s.w))) unticked++; return; }
       const r = parseFloat(String(s.r).replace(",", "."));
-      if (isNaN(r)) { if (!missing) missing = `${ex.name}, set ${(i === 0 && s.wu) ? "W" : setLabel(ex.id, i)}`; return; }
+      if (isNaN(r)) { if (!missing) missing = `Add reps for ${ex.name}, set ${(i === 0 && s.wu) ? "W" : setLabel(ex.id, i)}, or untick it.`; return; }
       const set = { w: ex.type === "kg" ? toKg(s.w, unit) : 0, r };
       if (i === 0 && s.wu) set.wu = true;
       if (unit === "lb") set.u = "lb";
@@ -1742,7 +1844,7 @@ async function saveSession() {
     });
     if (sets.length) { exObj[ex.id] = sets; any = true; }   // only exercises you actually did
   });
-  if (missing) { hint.textContent = `Add reps for ${missing}, or untick it.`; saveArmed = false; return; }
+  if (missing) { hint.textContent = missing; saveArmed = false; return; }
   if (!any) { hint.textContent = "Tick the sets you've done first."; saveArmed = false; return; }
   if (unticked && !saveArmed) {
     saveArmed = true;
@@ -1778,6 +1880,7 @@ function renderHistory() {
       const sets = s.ex[ex.id];
       const val = sets.map((x, i) => {
         const w = (i === 0 && x.wu) ? "W " : "";
+        if (ex.type === "time") return durShort(x.r) + (hasDist(x) ? " · " + distText(x.dist, distFor(ex.id)) : "");
         if (ex.type === "kg") return `${w}${wShort(x)}×${x.r===""||x.r==null?"–":x.r}`;
         if (ex.type === "sec") return `${w}${x.r||"–"}s`;
         return `${w}${x.r||"–"}`;
@@ -1836,7 +1939,7 @@ async function deleteWorkout(target) {
 }
 
 function buildCSV() {
-  const rows = [["date","day","exercise","set","weight_kg","reps_or_sec"]].concat(sessionRows());
+  const rows = [["date","day","exercise","set","weight_kg","reps_or_sec","warmup","unit","distance_km"]].concat(sessionRows());
   return rows.map(r => r.map(c => `"${String(c).replace(/"/g,'""')}"`).join(",")).join("\n");
 }
 
@@ -1991,7 +2094,7 @@ function renderEditDayList() {
   html += `<button class="toolbtn" id="addDayBtn">+ Add training day</button>`;
   html += `<div id="resetPlanZone"><button class="toolbtn danger" id="resetPlanBtn">Reset to the default plan</button></div>`;
   view.innerHTML = html;
-  view.querySelectorAll("[data-eday]").forEach(c => c.onclick = () => { editingDay = c.dataset.eday; pickingExercise = false; render(); });
+  view.querySelectorAll("[data-eday]").forEach(c => c.onclick = () => { editingDay = c.dataset.eday; editingExId = null; pickingExercise = false; render(); });
   document.getElementById("addDayBtn").onclick = addDay;
   document.getElementById("resetPlanBtn").onclick = armResetPlan;
 }
@@ -2009,7 +2112,10 @@ function renderEditDay(day) {
   html += `<div class="edfield"><label>Day name</label><input id="dayName" value="${escAttr(day)}" /></div>`;
   html += `<div class="edfield"><label>Focus (the small subtitle)</label><input id="dayFocus" value="${escAttr(d.focus || "")}" placeholder="e.g. Quads \u00b7 hamstrings \u00b7 core" /></div>`;
   html += `<div class="seclabel">${ic("list")}Exercises</div>`;
-  d.ex.forEach((ex, i) => { html += exerciseEditor(ex, i); });
+  if (d.ex.length) {
+    html += `<div class="edlist" id="edList">${d.ex.map((ex, i) => edItemHtml(ex, i)).join("")}</div>`;
+    html += `<div class="edhint">${d.ex.length > 1 ? "Hold \u2261 and drag to reorder. " : ""}Tap a name to edit it.</div>`;
+  }
   if (pickingExercise) html += exercisePickerHtml();
   else html += `<button class="toolbtn" id="addExBtn">+ Add exercise</button>`;
   html += `<div id="delDayZone"><button class="toolbtn danger" id="delDayBtn">Delete this day</button></div>`;
@@ -2017,18 +2123,39 @@ function renderEditDay(day) {
   wireEditDay(day);
 }
 
+// One row in the routine's exercise list: drag handle, name (tap to edit), target
+function edItemHtml(ex, i) {
+  const open = ex.id === editingExId;
+  const rng = ex.lo === ex.hi ? ex.lo : ex.lo + "\u2013" + ex.hi;
+  const meta = ex.type === "time" ? `${rng} min` : ex.type === "sec" ? `${ex.sets} \u00d7 ${rng}s` : `${ex.sets} \u00d7 ${rng}`;
+  return `<div class="edex${open ? " open" : ""}" data-i="${i}">
+    <div class="edex-row">
+      <span class="edex-h" data-drag="${i}" aria-label="Drag to reorder">\u2261</span>
+      <button class="edex-name" data-open="${i}">${escHtml(ex.name || "New exercise")}</button>
+      <span class="edex-meta">${meta}</span>
+    </div>
+    ${open ? exerciseEditor(ex, i) : ""}
+  </div>`;
+}
+
 function exerciseEditor(ex, i) {
   const opt = (v, l) => `<option value="${v}" ${ex.type === v ? "selected" : ""}>${l}</option>`;
+  const dopt = (v, l) => `<option value="${v}" ${(ex.dist || "") === v ? "selected" : ""}>${l}</option>`;
+  const timed = ex.type === "time";
+  const fromLbl = timed ? "Minutes from" : ex.type === "sec" ? "Seconds from" : "Reps from";
   return `<div class="excard">
     <input class="exname" data-i="${i}" data-f="name" value="${escAttr(ex.name || "")}" placeholder="Exercise name" />
     <div class="exrow">
-      <div class="exfld"><label>Sets</label><input inputmode="numeric" data-i="${i}" data-f="sets" value="${ex.sets}" /></div>
-      <div class="exfld"><label>Reps from</label><input inputmode="numeric" data-i="${i}" data-f="lo" value="${ex.lo}" /></div>
+      ${timed ? "" : `<div class="exfld"><label>Sets</label><input inputmode="numeric" data-i="${i}" data-f="sets" value="${ex.sets}" /></div>`}
+      <div class="exfld"><label>${fromLbl}</label><input inputmode="numeric" data-i="${i}" data-f="lo" value="${ex.lo}" /></div>
       <div class="exfld"><label>to</label><input inputmode="numeric" data-i="${i}" data-f="hi" value="${ex.hi}" /></div>
     </div>
     <div class="exfld"><label>Type</label>
-      <select data-i="${i}" data-f="type">${opt("kg","Weighted (kg)")}${opt("bw","Bodyweight reps")}${opt("sec","Hold (seconds)")}</select>
+      <select data-i="${i}" data-f="type">${opt("kg","Weighted (kg)")}${opt("bw","Bodyweight reps")}${opt("sec","Hold (seconds)")}${opt("time","Timed cardio (minutes)")}</select>
     </div>
+    ${timed ? `<div class="exfld"><label>Distance</label>
+      <select data-i="${i}" data-f="dist">${dopt("","None")}${dopt("km","Kilometres")}${dopt("m","Metres")}</select>
+    </div>` : ""}
     <input class="exnote" data-i="${i}" data-f="note" value="${escAttr(ex.note || "")}" placeholder="Note (optional)" />
     <button class="exdel" data-del="${i}">Remove exercise</button>
   </div>`;
@@ -2054,11 +2181,11 @@ function pickResultsHtml(q) {
   let h = "";
   matches.slice(0, 12).forEach(({ e, i }) => {
     const reps = e.lo === e.hi ? e.lo : e.lo + "\u2013" + e.hi;
-    const ut = e.type === "sec" ? "sec" : (e.type === "bw" ? "bodyweight" : "kg");
+    const ut = e.type === "time" ? "timed" : e.type === "sec" ? "sec" : (e.type === "bw" ? "bodyweight" : "kg");
     const mus = e.muscle ? " \u00b7 " + escHtml(e.muscle) : "";
     h += `<button class="pickitem" data-pick="${i}">
       <span class="pi-name">${escHtml(e.name)}</span>
-      <span class="pi-meta">${ut} \u00b7 ${e.sets}\u00d7${reps}${mus}</span>
+      <span class="pi-meta">${ut} \u00b7 ${e.type === "time" ? reps + " min" : e.sets + "\u00d7" + reps}${mus}</span>
     </button>`;
   });
   return h;
@@ -2089,15 +2216,66 @@ function wireEditDay(day) {
       if (f === "sets" || f === "lo" || f === "hi") {
         const v = parseInt(el.value, 10);
         if (!isNaN(v) && v > 0) ex[f] = v;
+      } else if (f === "type") {
+        const was = ex.type; ex.type = el.value;
+        // switching to / from timed cardio: sensible starting targets
+        if (ex.type === "time" && was !== "time") { ex.sets = 1; ex.lo = 20; ex.hi = 30; ex.dist = ex.dist || ""; }
+        if (ex.type !== "time" && was === "time") { ex.sets = 3; ex.lo = 8; ex.hi = 12; delete ex.dist; }
+        savePlan(); render(); return;              // fields change with the type
       } else ex[f] = el.value;
       savePlan();
     };
     if (el.tagName === "SELECT") el.onchange = handler; else el.oninput = handler;
   });
 
-  view.querySelectorAll("[data-del]").forEach(b => b.onclick = () => {
-    plan[editingDay].ex.splice(+b.dataset.del, 1); savePlan(); render();
+  // Tap a name to open / close its settings
+  view.querySelectorAll("[data-open]").forEach(b => b.onclick = () => {
+    const ex = plan[editingDay].ex[+b.dataset.open];
+    editingExId = (ex && ex.id !== editingExId) ? ex.id : null;
+    render();
   });
+
+  view.querySelectorAll("[data-del]").forEach(b => b.onclick = () => {
+    plan[editingDay].ex.splice(+b.dataset.del, 1); editingExId = null; savePlan(); render();
+  });
+
+  // Drag ≡ to reorder. The card follows your finger; the new order saves on release.
+  const list = document.getElementById("edList");
+  if (list) list.querySelectorAll("[data-drag]").forEach(h => h.addEventListener("pointerdown", e => {
+    e.preventDefault();
+    const item = h.closest(".edex");
+    item.classList.add("dragging");
+    // Listen on the window: moving the card in the page would drop a capture on the handle
+    const move = ev => {
+      if (ev.pointerId !== e.pointerId) return;
+      ev.preventDefault();
+      const y = ev.clientY, edge = 70;
+      if (y < edge) window.scrollBy(0, -12); else if (y > window.innerHeight - edge) window.scrollBy(0, 12);
+      for (const it of list.querySelectorAll(".edex")) {
+        if (it === item) continue;
+        const r = it.getBoundingClientRect();
+        if (y > r.top && y < r.bottom) {
+          const ref = y < r.top + r.height / 2 ? it : it.nextSibling;
+          if (ref !== item && ref !== item.nextSibling) list.insertBefore(item, ref);
+          break;
+        }
+      }
+    };
+    const up = ev => {
+      if (ev.pointerId !== e.pointerId) return;
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      item.classList.remove("dragging");
+      const order = [...list.querySelectorAll(".edex")].map(el => +el.dataset.i);
+      const exs = plan[editingDay].ex;
+      if (order.some((v, k) => v !== k)) { plan[editingDay].ex = order.map(k => exs[k]); savePlan(); }
+      render();
+    };
+    window.addEventListener("pointermove", move, { passive: false });
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  }));
 
   if (pickingExercise) {
     const search = document.getElementById("pickSearch");
@@ -2106,14 +2284,16 @@ function wireEditDay(day) {
       results.innerHTML = pickResultsHtml(search ? search.value : "");
       results.querySelectorAll("[data-pick]").forEach(b => b.onclick = () => {
         const e = exerciseList[+b.dataset.pick]; if (!e) return;
-        plan[editingDay].ex.push({ id: slug(e.name), name: e.name, sets: e.sets || 3, lo: e.lo || 8, hi: e.hi || 12, type: e.type || "kg", note: e.note || "" });
+        const add = { id: slug(e.name), name: e.name, sets: e.sets || 3, lo: e.lo || 8, hi: e.hi || 12, type: e.type || "kg", note: e.note || "" };
+        if (add.type === "time") { add.sets = 1; add.dist = e.dist || ""; }
+        plan[editingDay].ex.push(add);
         pickingExercise = false; savePlan(); render();
       });
     };
     if (search) { search.oninput = renderResults; search.focus(); }
     renderResults();
     const pc = document.getElementById("pickCustom");
-    if (pc) pc.onclick = () => { plan[editingDay].ex.push({ id: uid(), name: "", sets: 3, lo: 8, hi: 12, type: "kg", note: "" }); pickingExercise = false; savePlan(); render(); };
+    if (pc) pc.onclick = () => { const nx = { id: uid(), name: "", sets: 3, lo: 8, hi: 12, type: "kg", note: "" }; plan[editingDay].ex.push(nx); editingExId = nx.id; pickingExercise = false; savePlan(); render(); };
     const px = document.getElementById("pickCancel");
     if (px) px.onclick = () => { pickingExercise = false; render(); };
   } else {
@@ -2723,6 +2903,7 @@ let goalEditing = false;   // is the Goal stat showing its inline editor?
 const EXLIST_KEY = "ulp-exlist-v1";
 let exerciseList = [];        // [{name, type, sets, lo, hi, note}]
 let pickingExercise = false;  // is the routine builder showing the exercise chooser?
+let editingExId = null;       // Routines: which exercise's settings are open
 function loadExListCache() { try { const v = localStorage.getItem(EXLIST_KEY); if (v) exerciseList = JSON.parse(v); } catch (e) {} }
 function applyExercises(list) {
   if (!Array.isArray(list)) return;
