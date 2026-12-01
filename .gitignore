@@ -1,0 +1,17 @@
+# clasp login credentials (normally in ~/.clasprc.json, never in the repo)
+.clasprc.json
+**/.clasprc.json
+
+# Environment files and credentials
+.env
+.env.*
+*.pem
+*.key
+credentials*.json
+client_secret*.json
+service-account*.json
+*-sa.json
+
+# Tooling / OS
+node_modules/
+.DS_Store
