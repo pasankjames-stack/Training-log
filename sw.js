@@ -3,7 +3,7 @@
 // fetches a fresh copy in the background for next time ("stale while
 // revalidate"). Never touches requests to Google Apps Script, so your
 // data always comes live from the sheet.
-const CACHE = "health-track-v1";
+const CACHE = "health-track-v2";
 
 self.addEventListener("install", () => self.skipWaiting());
 
