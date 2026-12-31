@@ -47,7 +47,8 @@
     -webkit-font-smoothing: antialiased;
   }
   .app { max-width: 480px; margin: 0 auto; padding: 14px 16px calc(16px + env(safe-area-inset-bottom)); }
-  body.logbar .app { padding-bottom: 120px; }   /* room for the Save bar on the Log tab only */
+  body.logbar.resting .app { padding-bottom: 185px; }
+  body.logbar:not(.resting) .app { padding-bottom: 120px; }   /* room for the Save bar on the Log tab only */
   /* Home: fill the screen and pin the buttons to the bottom */
   body.home .app { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; }
   body.home #view { flex: 1; display: flex; flex-direction: column; justify-content: space-between; }
@@ -196,6 +197,19 @@
   .set-head span { font-family: var(--mono); font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-faint); }
   .set-head span:first-child, .set-head span:last-child { text-align: center; }
 
+  .field input::placeholder { color: #AEB6BF; font-weight: 500; opacity: 1; }   /* last time's numbers */
+  .lognote { font-size: 11.5px; color: var(--ink-soft); margin: -4px 2px 11px; }
+  .loghead.lg { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+  .logdrop { border: none; background: transparent; font-family: var(--display); font-weight: 600; font-size: 12.5px; color: var(--ink-soft); padding: 6px 2px; cursor: pointer; white-space: nowrap; }
+  .logdrop.arm { color: var(--over-ink); }
+  /* Rest timer: sits above the Save button */
+  .restbar { display: none; align-items: center; gap: 7px; background: var(--ink); color: #fff; border-radius: 13px; padding: 8px 8px 8px 14px; margin-bottom: 8px; position: relative; overflow: hidden; }
+  .restbar.on { display: flex; }
+  .restbar.over { background: var(--accent-ink); }
+  .rb-fill { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--accent); }
+  .rb-lbl { font-family: var(--display); font-weight: 600; font-size: 13px; }
+  .rb-time { font-family: var(--mono); font-weight: 700; font-size: 19px; flex: 1; }
+  .rb-btn { border: none; background: rgba(255,255,255,.14); color: #fff; border-radius: 9px; padding: 9px 10px; font-family: var(--display); font-weight: 600; font-size: 12.5px; cursor: pointer; }
   .setctl { display: flex; gap: 8px; margin-top: 10px; }
   .setbtn {
     flex: 1; border: 1.5px dashed var(--line); background: transparent; border-radius: 10px;
@@ -314,6 +328,29 @@
 
   /* ---- Weight ---- */
   .weighrow { display: flex; gap: 8px; }
+  .wkey { display: flex; gap: 14px; font-size: 11px; color: var(--ink-soft); margin: 3px 0 2px; }
+  .wkey span::before { content: ""; display: inline-block; vertical-align: middle; margin-right: 5px; }
+  .wkey .kt::before { width: 14px; height: 3px; border-radius: 2px; background: var(--accent); }
+  .wkey .kd::before { width: 6px; height: 6px; border-radius: 50%; background: var(--ink-faint); }
+  .wfore { font-size: 13px; line-height: 1.45; color: var(--ink); border-top: 1px solid var(--line); margin-top: 8px; padding-top: 9px; }
+  .wfore small { display: block; font-size: 11.5px; color: var(--ink-soft); margin-top: 2px; }
+
+  /* ---- Sets by muscle ---- */
+  .mu-row { padding: 9px 0 10px; border-top: 1px solid var(--line); }
+  .mu-row:first-of-type { border-top: none; }
+  .mu-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+  .mu-name { font-family: var(--display); font-weight: 700; font-size: 14px; }
+  .mu-n { font-family: var(--mono); font-size: 11.5px; color: var(--ink-soft); }
+  .mu-n b { font-size: 14px; color: var(--ink); }
+  .mu-bar { position: relative; height: 8px; border-radius: 6px; background: var(--hold-bg); margin: 6px 0 5px; }
+  .mu-bar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 6px; background: var(--accent); }
+  .mu-bar u { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--ink); opacity: .55; }
+  .mu-sub { font-size: 11.5px; color: var(--ink-soft); }
+  .mu-sub.warn, .mu-miss b { color: #85560A; font-weight: 600; }
+  .mu-miss { display: flex; justify-content: space-between; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 13px; }
+  .mu-miss b { white-space: nowrap; font-size: 12px; }
+  .mu-miss small { display: block; font-size: 11px; color: var(--ink-soft); }
+  .mu-note { font-size: 11.5px; color: var(--ink-soft); margin: 2px 2px 12px; }
   .weighinput { flex: 1; border: 1.5px solid var(--line); border-radius: 11px; padding: 12px 13px; font-family: var(--mono); font-size: 16px; font-weight: 700; color: var(--ink); background: #F7FAFD; outline: none; }
   .weighinput:focus { border-color: var(--accent); background: #fff; }
   .weighbtn { border: none; background: var(--accent); color: #fff; border-radius: 11px; padding: 12px 20px; font-family: var(--display); font-weight: 700; font-size: 14px; cursor: pointer; box-shadow: 0 4px 12px rgba(43,143,214,.25); }
@@ -559,6 +596,13 @@
 
 <div class="savebar" id="savebar" style="display:none">
   <div class="inner">
+    <div class="restbar" id="restBar">
+      <span class="rb-lbl" id="restLbl">Rest</span><span class="rb-time" id="restTime"></span>
+      <button class="rb-btn" id="restLess" aria-label="15 seconds less">−15</button>
+      <button class="rb-btn" id="restMore" aria-label="15 seconds more">+15</button>
+      <button class="rb-btn" id="restSkip">Skip</button>
+      <span class="rb-fill" id="restFill"></span>
+    </div>
     <button class="btn btn-primary" id="saveBtn">Save session</button>
     <div class="savehint" id="saveHint"></div>
   </div>
@@ -1292,9 +1336,158 @@ function rowsOfSession(s) {
   return rows;
 }
 
+// ---------- Workout in progress ----------
+// Everything typed or ticked is kept on the phone, so the workout is still there
+// if the app is closed part-way. Cleared on save, on discard, or after a week.
+const DRAFT_KEY = "ulp-draft-v1", DRAFT_MAX_DAYS = 7;
+let draftDate = null;   // the day this workout was started; it's saved under that date
+function saveDraftCache() {
+  try { localStorage.setItem(DRAFT_KEY, JSON.stringify({ day: currentDay, date: draftDate, draft, draftUnit, restEnd, restLen })); } catch (e) {}
+}
+function clearDraftCache() { try { localStorage.removeItem(DRAFT_KEY); } catch (e) {} }
+function restoreDraft() {
+  let d = null;
+  try { d = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null"); } catch (e) {}
+  if (!d || !d.draft || !d.date || !plan[d.day] || daysAgo(d.date) > DRAFT_MAX_DAYS) { clearDraftCache(); return false; }
+  currentDay = d.day; draft = d.draft; draftUnit = d.draftUnit || {}; draftDate = d.date; draftDirty = true;
+  reconcileDraft(currentDay);
+  if (d.restEnd > Date.now()) { restEnd = d.restEnd; restLen = d.restLen || restLen; runRest(); }
+  return true;
+}
+
+// ---------- One-tap sets ----------
+// What a set would be if you just tick it: last time's numbers, about 10% lighter
+// after a break, or today's weight if you've already changed it on the set before.
+// Shown in grey in the empty boxes; ticking the set fills them in.
+const isFilled = v => String(v == null ? "" : v).trim() !== "";
+function ghostSet(ex, i) {
+  const last = lastForExercise(ex);
+  if (!last) return null;
+  if (ex.type === "time") {
+    const x = last.sets.find(s => s && +s.r > 0);
+    if (!x) return null;
+    const secs = Math.round(+x.r), du = ex.dist || "";
+    return { m: String(Math.floor(secs / 60)), s: secs % 60 ? String(secs % 60) : "",
+             d: du && hasDist(x) ? String(du === "m" ? Math.round(x.dist * 1000) : round2(+x.dist)) : "" };
+  }
+  const at = n => last.sets[n] || last.sets[last.sets.length - 1] || {};
+  const out = { w: "", r: isFilled(at(i).r) ? String(at(i).r) : "" };
+  if (ex.type === "kg") {
+    const lb = draftUnit[ex.id] === "lb", eased = breakSince(last.date) >= BREAK_DAYS;
+    const planned = n => {
+      const kg = at(n).w;
+      if (!(+kg > 0)) return "";
+      if (lb) return String(eased ? Math.round(lbOf(+kg) * BREAK_CUT) : lbOf(+kg));
+      return String(eased ? Math.round(+kg * BREAK_CUT * 2) / 2 : round2(+kg));
+    };
+    out.w = planned(i);
+    // Nearest earlier working set with a weight in it: if it isn't what was planned, carry it on
+    let j = i - 1;
+    while (j >= 0 && (draft[ex.id][j].wu || !isFilled(draft[ex.id][j].w))) j--;
+    if (j >= 0) {
+      const w = String(draft[ex.id][j].w);
+      if (parseFloat(w.replace(",", ".")) !== parseFloat(planned(j))) out.w = w;
+    }
+  }
+  return out;
+}
+function ghostPh(g, k) { return escAttr(g && g[k] ? g[k] : "–"); }
+function draftInput(id, i, k) { return [...view.querySelectorAll("input[data-ex]")].find(el => el.dataset.ex === id && +el.dataset.i === i && el.dataset.k === k); }
+// Tick: fill whatever is still empty. Untick: take the filled-in numbers out again.
+function fillFromGhost(ex, i) {
+  const s = draft[ex.id][i], g = ghostSet(ex, i);
+  if (!g) return;
+  const keys = ex.type === "time" ? ["m", "s", "d"] : ex.type === "kg" ? ["w", "r"] : ["r"];
+  if (ex.type === "time" && keys.some(k => isFilled(s[k]))) return;   // don't mix a typed time with last time's
+  s.auto = keys.filter(k => !isFilled(s[k]) && g[k]);
+  s.auto.forEach(k => { s[k] = g[k]; });
+}
+function unfill(s) { (s.auto || []).forEach(k => { s[k] = ""; }); delete s.auto; }
+function refreshExBoxes(ex) {
+  draft[ex.id].forEach((s, i) => {
+    const g = ghostSet(ex, i);
+    ["w", "r", "m", "s", "d"].forEach(k => {
+      const el = draftInput(ex.id, i, k);
+      if (!el) return;
+      if (el !== document.activeElement) el.value = s[k] == null ? "" : s[k];
+      el.placeholder = g && g[k] ? g[k] : "–";
+    });
+  });
+}
+
+// ---------- Rest timer ----------
+// Starts when a set is ticked. It runs off the clock, so it stays right if the
+// phone sleeps, but a web app can't make a sound while the phone is locked: the
+// screen is kept awake during a workout instead (where the phone allows it).
+const REST_KEY = "ulp-rest-v1";
+let restSecs = 90, restLen = 90, restEnd = 0, _restTimer = null, _audio = null;
+try { const v = +localStorage.getItem(REST_KEY); if (v >= 15 && v <= 600) restSecs = v; } catch (e) {}
+function startRest() {
+  restLen = restSecs; restEnd = Date.now() + restSecs * 1000;
+  try { _audio = _audio || new (window.AudioContext || window.webkitAudioContext)(); _audio.resume(); } catch (e) {}
+  runRest();
+}
+function stopRest() { restEnd = 0; clearInterval(_restTimer); _restTimer = null; drawRest(); if (draftDirty) saveDraftCache(); }
+function runRest() { clearInterval(_restTimer); _restTimer = setInterval(tickRest, 250); drawRest(); }
+function tickRest() {
+  const left = restEnd - Date.now();
+  if (left <= 0 && restRang !== restEnd) {
+    restRang = restEnd;
+    if (left > -5000) restAlert();                       // not if the phone slept through it
+  }
+  if (left < -8000) { stopRest(); return; }
+  drawRest();
+}
+let restRang = 0;
+function restAlert() {
+  try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) {}
+  try {
+    [0, 0.25].forEach(t => {
+      const o = _audio.createOscillator(), g = _audio.createGain(), at = _audio.currentTime + t;
+      o.frequency.value = 880; o.connect(g); g.connect(_audio.destination);
+      g.gain.setValueAtTime(0.25, at); g.gain.exponentialRampToValueAtTime(0.001, at + 0.18);
+      o.start(at); o.stop(at + 0.2);
+    });
+  } catch (e) {}
+}
+// − / + change this rest and the length used from now on
+function nudgeRest(d) {
+  restSecs = Math.min(600, Math.max(15, restSecs + d));
+  try { localStorage.setItem(REST_KEY, restSecs); } catch (e) {}
+  restEnd = Math.max(Date.now(), restEnd) + d * 1000; restLen = Math.max(15, restLen + d);
+  runRest(); saveDraftCache();
+}
+function drawRest() {
+  const bar = document.getElementById("restBar"), left = Math.ceil((restEnd - Date.now()) / 1000), on = restEnd > 0;
+  bar.classList.toggle("on", on);
+  document.body.classList.toggle("resting", on);
+  if (!on) return;
+  bar.classList.toggle("over", left <= 0);
+  document.getElementById("restLbl").textContent = left > 0 ? "Rest" : "Rest done";
+  document.getElementById("restTime").textContent = left > 0 ? Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0") : "Next set";
+  document.getElementById("restFill").style.width = Math.max(0, Math.min(100, (restEnd - Date.now()) / (restLen * 10))) + "%";
+}
+document.getElementById("restLess").onclick = () => nudgeRest(-15);
+document.getElementById("restMore").onclick = () => nudgeRest(15);
+document.getElementById("restSkip").onclick = stopRest;
+
+// Keep the screen on while a workout is open and under way
+let _wake = null, _wakeBusy = false;
+async function updateWake() {
+  if (!navigator.wakeLock || _wakeBusy) return;
+  const want = () => currentTab === "log" && logPicked && draftDirty && !document.hidden;
+  _wakeBusy = true;
+  try {
+    if (want() && !_wake) { const w = await navigator.wakeLock.request("screen"); _wake = w; w.addEventListener("release", () => { if (_wake === w) _wake = null; }); }
+    if (!want() && _wake) { const w = _wake; _wake = null; await w.release(); }
+  } catch (e) { /* low battery mode or not allowed */ }
+  _wakeBusy = false;
+}
+document.addEventListener("visibilitychange", updateWake);
+
 // ---------- Build draft for a day ----------
-// Boxes start empty — the "Last" line shows what was done before. The set count
-// and whether set 1 was a warm-up carry over from last time.
+// Boxes start empty, with last time's numbers in grey. The set count and whether
+// set 1 was a warm-up carry over from last time.
 function rowsForExercise(day, ex) {
   if (ex.type === "time") return [{ m: "", s: "", d: "", done: false }];   // one time entry, no sets
   const last = lastForExercise(ex);
@@ -1306,11 +1499,15 @@ function rowsForExercise(day, ex) {
 }
 function buildDraft(day) {
   draft = {}; draftUnit = {};
-  draftDirty = false; saveArmed = false;
+  draftDirty = false; saveArmed = false; draftDate = null;
+  clearDraftCache();
+  if (restEnd) stopRest();
+  if (!plan[day]) return;
   plan[day].ex.forEach(ex => { draft[ex.id] = rowsForExercise(day, ex); draftUnit[ex.id] = lastUnit(ex); });
 }
 // Keep the in-progress draft in step with plan edits without wiping typed values
 function reconcileDraft(day) {
+  if (!plan[day]) return;
   const ids = new Set(plan[day].ex.map(e => e.id));
   Object.keys(draft).forEach(k => { if (!ids.has(k)) { delete draft[k]; delete draftUnit[k]; } });
   plan[day].ex.forEach(ex => {
@@ -1326,7 +1523,7 @@ const savebar = document.getElementById("savebar");
 function render() {
   // Switch the page into the right layout BEFORE drawing, so the home screen
   // measures its real space when it sizes the calorie chart
-  const isHome = !["log", "history", "meals", "weight", "edit", "nutrition", "targets"].includes(currentTab);
+  const isHome = !["log", "history", "meals", "weight", "edit", "nutrition", "targets", "muscles"].includes(currentTab);
   document.body.classList.toggle("home", isHome);
   document.body.classList.toggle("nut", currentTab === "targets");
   document.body.classList.toggle("nutpage", currentTab === "nutrition");
@@ -1340,11 +1537,13 @@ function render() {
   else if (currentTab === "edit") renderEdit();
   else if (currentTab === "nutrition") renderNutrition();
   else if (currentTab === "targets") renderTargets();
+  else if (currentTab === "muscles") renderMuscles();
   else renderHome();
   const showBar = currentTab === "log" && logPicked;   // renderLog may have reset logPicked
   savebar.style.display = showBar ? "block" : "none";
   document.body.classList.toggle("logbar", showBar);
   wireHome();
+  updateWake();
 }
 
 function goTab(tab) {
@@ -1421,6 +1620,8 @@ function scatterChart(points, opts) {
     linePath += (i ? " L " : "M ") + px.toFixed(1) + " " + py.toFixed(1);
   });
   areaPath = `M ${x(0).toFixed(1)} ${baseY.toFixed(1)}`;
+  let trendPath = "";
+  if (opts.trend) opts.trend.forEach((v, i) => { trendPath += (i ? " L " : "M ") + x(i).toFixed(1) + " " + y(v).toFixed(1); });
   points.forEach((p, i) => { areaPath += ` L ${x(i).toFixed(1)} ${y(p.value).toFixed(1)}`; });
   areaPath += ` L ${x(n - 1).toFixed(1)} ${baseY.toFixed(1)} Z`;
 
@@ -1439,9 +1640,9 @@ function scatterChart(points, opts) {
     if (show) labels += `<text class="axis" x="${cx.toFixed(1)}" y="${H - 5}" text-anchor="${anchor}">${p.label}</text>`;
   });
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">
-    <path d="${areaPath}" fill="var(--accent)" opacity="0.1"/>
+    ${opts.trend ? "" : `<path d="${areaPath}" fill="var(--accent)" opacity="0.1"/>`}
     ${target}
-    <path d="${linePath}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+    <path d="${trendPath || linePath}" fill="none" stroke="var(--accent)" stroke-width="${opts.trend ? 3 : 2}" stroke-linejoin="round" stroke-linecap="round"/>
     ${dots}${labels}</svg>`;
 }
 
@@ -1661,7 +1862,7 @@ function renderHome() {
   const wPts = sortedWeights().slice(-14).map(w => ({ label: prettyShort(w.date), value: w.kg }));
   _volPts = volPts; _wPts = wPts;
   html += `<div class="chartgrid">
-    <div class="card"><h2>${ic("bars")}Volume / session</h2>
+    <div class="card tap" id="vCard"><h2>${ic("bars")}Volume / session</h2>
       <div class="volbody">${volChartHtml(SMALL_BASE_H)}</div></div>
     <div class="card tap" id="wCard"><h2>${ic("scale")}Weight</h2>
       <div class="wbody">${weightChartHtml(SMALL_BASE_H)}</div></div>
@@ -1699,6 +1900,7 @@ function renderHome() {
   const tdGo = document.getElementById("tdGo");
   if (tdGo) tdGo.onclick = () => startWorkout(tdGo.dataset.day);
   document.getElementById("weekStat").onclick = () => { targetDraft = null; targetsFrom = "home"; goTab("targets"); window.scrollTo(0, 0); };
+  document.getElementById("vCard").onclick = () => { musWeek = 0; goTab("muscles"); window.scrollTo(0, 0); };
   const wCard = document.getElementById("wCard");
   if (wCard) wCard.onclick = () => { goTab("weight"); window.scrollTo(0, 0); };
   fitHome();
@@ -1989,7 +2191,10 @@ function renderLog() {
   reconcileDraft(currentDay);
   const dp = plan[currentDay];
   let html = `<button class="backbtn" id="logBack">← All routines</button>
-    <div class="loghead"><div class="lh-name">${escHtml(currentDay)}</div>${dp.focus ? `<div class="lh-focus">${escHtml(dp.focus)}</div>` : ""}</div>`;
+    <div class="loghead lg"><div><div class="lh-name">${escHtml(currentDay)}</div>${dp.focus ? `<div class="lh-focus">${escHtml(dp.focus)}</div>` : ""}</div>
+      <button class="logdrop" id="logDrop"${draftDirty ? "" : ` style="display:none"`}>Discard</button></div>`;
+  if (draftDirty && draftDate && draftDate !== isoToday()) html += `<div class="lognote">Started ${prettyDate(draftDate)}. It will be saved under that day.</div>`;
+  else if (dp.ex.some(ex => lastForExercise(ex))) html += `<div class="lognote">Grey numbers are your next set. Tap the box on the right to log them as they are.</div>`;
   if (!dp.ex.length) html += `<div class="empty"><div class="big">No exercises yet</div>Add some in Routines.</div>`;
 
   dp.ex.forEach(ex => {
@@ -2007,15 +2212,16 @@ function renderLog() {
 
     let rows = `<div class="set-head"><span>set</span><span>${showWeight?"weight":"&nbsp;"}</span><span>${repLbl}</span><span>done</span></div>`;
     draft[ex.id].forEach((s, i) => {
+      const g = ghostSet(ex, i);
       const no = i === 0
         ? `<button class="set-wu${s.wu ? " on" : ""}" data-wu="${eid}" aria-label="Warm-up set">${s.wu ? "W" : "1"}</button>`
         : `<div class="set-no" data-no="${eid}" data-i="${i}">${setLabel(ex.id, i)}</div>`;
       rows += `<div class="set-row${s.done ? " done" : ""}" id="sr-${eid}-${i}">
         ${no}
         ${showWeight
-          ? `<div class="field"><input inputmode="decimal" data-ex="${eid}" data-i="${i}" data-k="w" value="${escAttr(String(s.w))}" placeholder="–"><span class="unit">${wUnit}</span></div>`
+          ? `<div class="field"><input inputmode="decimal" data-ex="${eid}" data-i="${i}" data-k="w" value="${escAttr(String(s.w))}" placeholder="${ghostPh(g, "w")}"><span class="unit">${wUnit}</span></div>`
           : `<div class="field"><input value="BW" disabled style="color:var(--ink-faint)"></div>`}
-        <div class="field"><input inputmode="numeric" data-ex="${eid}" data-i="${i}" data-k="r" value="${escAttr(String(s.r))}" placeholder="–"><span class="unit">${repLbl}</span></div>
+        <div class="field"><input inputmode="numeric" data-ex="${eid}" data-i="${i}" data-k="r" value="${escAttr(String(s.r))}" placeholder="${ghostPh(g, "r")}"><span class="unit">${repLbl}</span></div>
         <button class="set-tick${s.done ? " on" : ""}" data-tick="${eid}" data-i="${i}" aria-label="Set done">${s.done ? TICK_SVG : ""}</button>
       </div>`;
     });
@@ -2038,15 +2244,42 @@ function renderLog() {
 
   view.innerHTML = html;
 
-  const touched = () => { draftDirty = true; saveArmed = false; const h = document.getElementById("saveHint"); if (h) h.textContent = ""; };
+  const exOf = id => dp.ex.find(e => e.id === id);
+  const drop = document.getElementById("logDrop");
+  const touched = () => {
+    if (!draftDate) draftDate = isoToday();
+    draftDirty = true; saveArmed = false;
+    const h = document.getElementById("saveHint"); if (h) h.textContent = "";
+    drop.style.display = "";
+    saveDraftCache(); updateWake();
+  };
+  drop.onclick = () => {
+    if (!drop.classList.contains("arm")) {
+      drop.classList.add("arm"); drop.textContent = "Tap again to discard";
+      setTimeout(() => { drop.classList.remove("arm"); drop.textContent = "Discard"; }, 3000);
+      return;
+    }
+    buildDraft(currentDay); logPicked = false; render(); window.scrollTo(0, 0);
+  };
   document.getElementById("logBack").onclick = () => { logPicked = false; render(); window.scrollTo(0, 0); };
   view.querySelectorAll("input[data-ex]").forEach(inp => {
-    inp.oninput = () => { draft[inp.dataset.ex][+inp.dataset.i][inp.dataset.k] = inp.value; touched(); };
+    inp.oninput = () => {
+      const s = draft[inp.dataset.ex][+inp.dataset.i];
+      s[inp.dataset.k] = inp.value;
+      if (s.auto) s.auto = s.auto.filter(k => k !== inp.dataset.k);   // yours now: unticking won't clear it
+      refreshExBoxes(exOf(inp.dataset.ex));
+      touched();
+    };
   });
   // Done box: tick / untick in place (no redraw, so the page doesn't jump)
   view.querySelectorAll("[data-tick]").forEach(b => b.onclick = () => {
-    const s = draft[b.dataset.tick][+b.dataset.i];
+    const ex = exOf(b.dataset.tick), s = draft[ex.id][+b.dataset.i];
     s.done = !s.done;
+    if (s.done) fillFromGhost(ex, +b.dataset.i); else unfill(s);
+    refreshExBoxes(ex);
+    // Rest between sets: not after timed cardio, and not once everything is ticked
+    if (s.done && ex.type !== "time" && dp.ex.some(e => draft[e.id].some(x => !x.done))) startRest();
+    else if (restEnd) stopRest();
     b.classList.toggle("on", s.done);
     b.innerHTML = s.done ? TICK_SVG : "";
     const row = b.closest(".set-row"); if (row) row.classList.toggle("done", s.done);
@@ -2064,7 +2297,12 @@ function renderLog() {
   // kg / lb: relabels what you type (it doesn't convert numbers already typed)
   view.querySelectorAll("[data-unit]").forEach(b => b.onclick = () => {
     if (draftUnit[b.dataset.unit] === b.dataset.u) return;
-    draftUnit[b.dataset.unit] = b.dataset.u; touched(); render();
+    draftUnit[b.dataset.unit] = b.dataset.u;
+    // Weights the app filled in are converted; ones you typed are left alone
+    const ex = exOf(b.dataset.unit), auto = draft[ex.id].filter(s => s.auto && s.auto.includes("w"));
+    auto.forEach(s => { s.w = ""; });
+    auto.forEach(s => { s.w = ghostSet(ex, draft[ex.id].indexOf(s)).w; });
+    touched(); render();
   });
   view.querySelectorAll("[data-add]").forEach(b => b.onclick = () => {
     draft[b.dataset.add].push({ w:"", r:"", done:false, wu:false }); touched(); render();
@@ -2079,8 +2317,8 @@ function timeCardHtml(ex, last) {
   const eid = escAttr(ex.id), s = draft[ex.id][0], du = ex.dist || "";
   const sug = suggestion(ex, last && last.sets, "", last && last.date);
   const target = ex.lo === ex.hi ? `${ex.lo} min` : `${ex.lo}–${ex.hi} min`;
-  const cols = du ? "time3" : "time2";
-  const fld = (k, mode, unit) => `<div class="field"><input inputmode="${mode}" data-ex="${eid}" data-i="0" data-k="${k}" value="${escAttr(String(s[k] == null ? "" : s[k]))}" placeholder="–"><span class="unit">${unit}</span></div>`;
+  const cols = du ? "time3" : "time2", g = ghostSet(ex, 0);
+  const fld = (k, mode, unit) => `<div class="field"><input inputmode="${mode}" data-ex="${eid}" data-i="0" data-k="${k}" value="${escAttr(String(s[k] == null ? "" : s[k]))}" placeholder="${ghostPh(g, k)}"><span class="unit">${unit}</span></div>`;
   return `<div class="ex">
     <div class="ex-top"><div class="ex-name">${escHtml(ex.name)}</div><div class="ex-right"><div class="ex-target">${target}</div></div></div>
     ${ex.note ? `<div class="ex-note">${escHtml(ex.note)}</div>` : ""}
@@ -2144,13 +2382,14 @@ async function saveSession() {
   saveArmed = false;
 
   // Replace a same-day same-type entry made today, else append
-  const today = isoToday();
+  const today = draftDate || isoToday();   // the day the workout was started
   const idx = data.sessions.findIndex(s => s.date === today && s.day === currentDay);
   const entry = { date: today, day: currentDay, ex: exObj };
   if (idx >= 0) data.sessions[idx] = entry; else data.sessions.push(entry);
+  data.sessions.sort((a, b) => a.date.localeCompare(b.date));
 
   const ok = await persist();
-  if (ok) { markSaved(entry); syncToSheet(); draftDirty = false; }
+  if (ok) { markSaved(entry); syncToSheet(); draftDirty = false; clearDraftCache(); if (restEnd) stopRest(); updateWake(); }
   hint.textContent = ok
     ? (SHEET_SYNC_URL ? (navigator.onLine === false ? "Saved on this phone ✓  — will sync when you're back online" : "Saved on this phone ✓  — sending to your sheet…") : "Saved ✓  — carried into your history")
     : "Couldn't save — try again";
@@ -2263,6 +2502,101 @@ async function doReset() {
   syncToSheet();
   buildDraft(currentDay);
   render();
+}
+
+// ---------- Sets by muscle ----------
+// Each exercise counts towards one main muscle, worked out from its name.
+// Routines → exercise → Muscle group overrides it. First match wins, so the
+// order matters ("Seated row (chest pad)" is back, "Leg curl" is legs).
+const MUSCLES = ["Chest", "Back", "Shoulders", "Arms", "Legs", "Core"];
+const MUSCLE_RULES = [
+  ["Core", /plank|crunch|sit-?up|dead bug|bird dog|russian twist|woodchop|cable (chop|lift)|pallof|\bab wheel|hollow|(hanging|lying|chair) (leg|knee) raise|v-up|toes to bar|windshield|side bend|landmine rotation|mountain climber|ball pike|stir the pot|l-sit|dragon flag|suitcase carry/],
+  ["Legs", /squat|lunge|leg press|leg extension|leg curl|leg curl|single-leg curl|hamstring|calf|hip thrust|hip (ab|ad)duction|glute|deadlift|good morning|pull-through|swing|step-(up|down)|box jump|wall sit|frog pump|clamshell|lateral walk|tibialis|thruster|hyperextension|sled/],
+  ["Shoulders", /shoulder|lateral raise|front raise|face pull|rear delt|reverse (pec|fly)|overhead (press|carry)|arnold|upright row|pull-apart|(ex|in)ternal rotation|handstand|pike push|lu raise|[yt]-raise|(push|z|landmine) press|clean and press/],
+  ["Arms", /curl|tricep|bicep|pushdown|skull|kickback|(jm|tate) press|close-grip.*press|overhead dumbbell extension|cable extension|bench dip|diamond|wrist|^21s$|hang$|farmer|pinch|dumbbell hold/],
+  ["Back", /\brow\b|pulldown|pull-?up|chin-?up|pullover|shrug|rack pull|back extension|superman/],
+  ["Chest", /chest|\bpec\b|bench|push-?up|\bfly\b|\bdip\b|press/],
+];
+function muscleFromName(name) {
+  const n = String(name || "").trim().toLowerCase().replace(/[\u2010-\u2013]/g, "-");
+  const hit = MUSCLE_RULES.find(r => r[1].test(n));
+  return hit ? hit[0] : "Other";
+}
+function muscleFor(id, name) {
+  for (const day of DAYS) {
+    const e = plan[day].ex.find(x => x.muscle && (x.id === id || x.name === name));
+    if (e) return e.muscle;
+  }
+  return muscleFromName(name);
+}
+// Working sets per muscle between two dates (inclusive). Warm-ups and timed cardio don't count.
+function setsByMuscle(from, to) {
+  const out = {};
+  data.sessions.forEach(s => {
+    if (s.date < from || s.date > to) return;
+    sessionExercises(s).forEach(ex => {
+      if (ex.type === "time") return;
+      const n = workingSets(s.ex[ex.id]).filter(x => +x.r > 0).length;
+      if (n) { const m = muscleFor(ex.id, ex.name); out[m] = (out[m] || 0) + n; }
+    });
+  });
+  return out;
+}
+function lastByMuscle() {
+  const out = {};
+  data.sessions.forEach(s => sessionExercises(s).forEach(ex => {
+    if (ex.type === "time" || !workingSets(s.ex[ex.id]).some(x => +x.r > 0)) return;
+    const m = muscleFor(ex.id, ex.name);
+    if (!out[m] || s.date > out[m]) out[m] = s.date;
+  }));
+  return out;
+}
+// Exercises in your routines that haven't been done for 4+ weeks
+const MISSED_DAYS = 28;
+function missedExercises() {
+  const by = {};
+  DAYS.forEach(day => plan[day].ex.forEach(ex => {
+    if (!ex.name) return;
+    if (by[ex.name]) { by[ex.name].days.push(day); return; }
+    const last = lastForExercise(ex);
+    by[ex.name] = { name: ex.name, days: [day], ago: last ? daysAgo(last.date) : null };
+  }));
+  return Object.values(by).filter(x => x.ago == null || x.ago >= MISSED_DAYS)
+    .sort((a, b) => (b.ago == null ? 1e6 : b.ago) - (a.ago == null ? 1e6 : a.ago));
+}
+let musWeek = 0;   // 0 = this week, 1 = last week, ...
+function renderMuscles() {
+  const first = data.sessions.reduce((a, s) => (!a || s.date < a ? s.date : a), "");
+  let maxW = 0;
+  while (first && weekDates(maxW)[0] > first && maxW < 520) maxW++;
+  musWeek = Math.min(musWeek, maxW);
+  const dates = weekDates(musWeek), now = setsByMuscle(dates[0], dates[6]);
+  const prior = setsByMuscle(weekDates(musWeek + 4)[0], weekDates(musWeek + 1)[6]);   // the 4 weeks before
+  const last = lastByMuscle();
+  const groups = MUSCLES.concat(now.Other || prior.Other ? ["Other"] : []);
+  const top = Math.max(1, ...groups.map(g => Math.max(now[g] || 0, (prior[g] || 0) / 4)));
+  const rows = groups.map(g => {
+    const n = now[g] || 0, avg = round1((prior[g] || 0) / 4), ago = last[g] ? daysAgo(last[g]) : null;
+    const warn = musWeek === 0 && (ago == null || ago >= 14);
+    const sub = musWeek > 0 ? "" : ago == null ? "Not logged yet" : warn ? `Not trained for ${ago} days` : `Last trained ${ago <= 0 ? "today" : ago === 1 ? "yesterday" : ago + " days ago"}`;
+    return `<div class="mu-row"><div class="mu-top"><span class="mu-name">${g}</span><span class="mu-n"><b>${n}</b> set${n === 1 ? "" : "s"} · avg ${avg}</span></div>
+      <div class="mu-bar"><i style="width:${n / top * 100}%"></i>${avg > 0 ? `<u style="left:calc(${avg / top * 100}% - 1px)"></u>` : ""}</div>
+      ${sub ? `<div class="mu-sub${warn ? " warn" : ""}">${sub}</div>` : ""}</div>`;
+  }).join("");
+  const missed = missedExercises();
+  view.innerHTML = `<div class="nu-top"><h1>Sets by muscle</h1><button class="nu-back" id="muBack">← Home</button></div>
+    <div class="nu-week">
+      <button class="nu-arr" id="muPrev" aria-label="Previous week" ${musWeek >= maxW ? "disabled" : ""}>‹</button>
+      <div class="nu-mid"><div class="nu-range">${rangeLabel(dates)}</div><div class="nu-sub">${musWeek === 0 ? "This week" : musWeek === 1 ? "Last week" : musWeek + " weeks ago"}</div></div>
+      <button class="nu-arr" id="muNext" aria-label="Next week" ${musWeek <= 0 ? "disabled" : ""}>›</button>
+    </div>
+    <div class="card">${rows}</div>
+    <div class="mu-note">The dark line is your weekly average over the 4 weeks before. Each exercise counts towards one main muscle; you can change it in Routines. Warm-ups and cardio aren't counted.</div>
+    ${musWeek === 0 && missed.length ? `<div class="card"><h2>${ic("clock")}Not done lately</h2><div class="csub">In your routines, but not logged for 4 weeks or more</div>
+      ${missed.map(m => `<div class="mu-miss"><span>${escHtml(m.name)}<small>${escHtml(m.days.join(", "))}</small></span><b>${m.ago == null ? "Never" : m.ago + " days"}</b></div>`).join("")}</div>` : ""}`;
+  document.getElementById("muBack").onclick = () => { goTab("home"); window.scrollTo(0, 0); };
+  document.getElementById("muPrev").onclick = () => { musWeek++; render(); };
+  document.getElementById("muNext").onclick = () => { musWeek--; render(); };
 }
 
 // ---------- Dashboard helpers ----------
@@ -2448,6 +2782,9 @@ function exerciseEditor(ex, i) {
     ${timed ? `<div class="exfld"><label>Distance</label>
       <select data-i="${i}" data-f="dist">${dopt("","None")}${dopt("km","Kilometres")}${dopt("m","Metres")}</select>
     </div>` : ""}
+    ${timed ? "" : `<div class="exfld"><label>Muscle group</label>
+      <select data-i="${i}" data-f="muscle"><option value="">Auto (${muscleFromName(ex.name)})</option>${MUSCLES.map(m => `<option ${ex.muscle === m ? "selected" : ""}>${m}</option>`).join("")}</select>
+    </div>`}
     <input class="exnote" data-i="${i}" data-f="note" value="${escAttr(ex.note || "")}" placeholder="Note (optional)" />
     <button class="exdel" data-del="${i}">Remove exercise</button>
   </div>`;
@@ -2495,7 +2832,7 @@ function wireEditDay(day) {
     DAYS.forEach(k => { newPlan[k === day ? nn : k] = plan[k]; });
     plan = newPlan;
     data.sessions.forEach(sn => { if (sn.day === day) sn.day = nn; });   // keep history attached
-    if (currentDay === day) currentDay = nn;
+    if (currentDay === day) { currentDay = nn; if (draftDirty) saveDraftCache(); }
     editingDay = nn;
     refreshDays(); savePlan(); render();
   };
@@ -3340,12 +3677,49 @@ function refreshWeights() { fetchWeights(() => {
   if (currentTab === "home" || currentTab === "weight") renderIfIdle();
 }); }
 
+// Smoothed weight: each weigh-in moves the line part of the way, more after a longer gap
+function weightTrend(s) {
+  let t = null;
+  return s.map((w, i) => {
+    const gap = i ? (new Date(w.date) - new Date(s[i - 1].date)) / 86400000 : 0;
+    t = t == null ? w.kg : t + (w.kg - t) * (1 - Math.exp(-gap / 14));
+    return t;
+  });
+}
+// Straight-line rate over the last 8 weeks of weigh-ins, and when that reaches the goal.
+// Needs 3+ weigh-ins across 2+ weeks. rate = kg per week.
+function weightForecast(s, trend) {
+  if (!s.length) return null;
+  const end = new Date(s[s.length - 1].date), day = w => (new Date(w.date) - end) / 86400000;
+  const pts = s.filter(w => day(w) >= -56);
+  if (pts.length < 3 || -day(pts[0]) < 14) return null;
+  const mx = pts.reduce((a, w) => a + day(w), 0) / pts.length, my = pts.reduce((a, w) => a + w.kg, 0) / pts.length;
+  const perDay = pts.reduce((a, w) => a + (day(w) - mx) * (w.kg - my), 0) / pts.reduce((a, w) => a + (day(w) - mx) ** 2, 0);
+  const rate = perDay * 7, gap = WEIGHT_GOAL - trend[trend.length - 1];
+  const out = { rate, near: Math.abs(gap) < 0.3, towards: Math.abs(rate) >= 0.05 && rate * gap > 0, date: null };
+  if (out.towards && !out.near) out.date = new Date(end.getTime() + gap / perDay * 86400000);
+  return out;
+}
+function forecastHtml(s, f) {
+  if (!s.length) return "";
+  const stale = daysAgo(s[s.length - 1].date);
+  const note = stale >= 21 ? `<small>Your last weigh-in was ${stale} days ago, so this may be out of date.</small>` : "";
+  if (!f) return `<div class="wfore">Log at least 3 weigh-ins across 2 weeks to see your rate and a goal date.${note}</div>`;
+  const a = Math.abs(f.rate), move = a < 0.05 ? "Holding steady" : `${f.rate < 0 ? "Down" : "Up"} about ${a < 0.1 ? "0.1" : a.toFixed(1)} kg a week`;
+  let goal;
+  if (f.near) goal = `You're at your ${WEIGHT_GOAL} kg goal.`;
+  else if (!f.towards) goal = a < 0.05 ? `At this rate you'd stay about where you are.` : `That's moving away from ${WEIGHT_GOAL} kg.`;
+  else if (f.date - Date.now() > 548 * 86400000) goal = `At this rate, ${WEIGHT_GOAL} kg is more than 18 months away.`;
+  else if (f.date < Date.now()) goal = `Weigh in to update your goal date.`;
+  else goal = `At this rate, you'd reach ${WEIGHT_GOAL} kg around ${MONTHS[f.date.getMonth()]} ${f.date.getFullYear()}.`;
+  return `<div class="wfore"><b>${move}</b> over your last 8 weeks of weigh-ins. ${goal}${note}</div>`;
+}
+
 function renderWeight() {
   const s = sortedWeights();
   const latest = s.length ? s[s.length - 1] : null;
-  const prev = s.length > 1 ? s[s.length - 2] : null;
+  const trend = weightTrend(s), fore = weightForecast(s, trend);
   const cur = latest ? latest.kg : null;
-  const dPrev = (latest && prev) ? (latest.kg - prev.kg) : null;
   const toGoal = cur != null ? (cur - WEIGHT_GOAL) : null;
 
   let html = '';
@@ -3359,7 +3733,7 @@ function renderWeight() {
   html += `<div class="stats">
     <div class="stat"><div class="lbl">Current</div><div class="val">${cur != null ? cur : "\u2014"} <small>kg</small></div></div>
     ${goalCell}
-    <div class="stat"><div class="lbl">Since last</div><div class="val" style="font-size:18px">${dPrev != null ? (dPrev > 0 ? "+" : "") + dPrev.toFixed(1) + " kg" : "\u2014"}</div></div>
+    <div class="stat"><div class="lbl">Trend</div><div class="val" style="font-size:18px">${fore ? (fore.rate > 0.05 ? "+" : fore.rate < -0.05 ? "−" : "") + Math.abs(fore.rate).toFixed(1) + " <small>kg / wk</small>" : "\u2014"}</div></div>
     <div class="stat"><div class="lbl">To goal</div><div class="val" style="font-size:18px">${toGoal != null ? (toGoal > 0.05 ? toGoal.toFixed(1) + " kg" : "reached") : "\u2014"}</div></div>
   </div>`;
 
@@ -3372,7 +3746,9 @@ function renderWeight() {
 
   const pts = s.slice(-14).map(w => ({ label: prettyShort(w.date), value: w.kg }));
   html += `<div class="card"><h2>${ic("scale")}Weight over time</h2>
-    ${scatterChart(pts, { zeroBase: false, target: WEIGHT_GOAL, unit: " kg", empty: "Log your weight to start the trend." })}</div>`;
+    ${s.length > 1 ? `<div class="wkey"><span class="kt">Trend</span><span class="kd">Weigh-ins</span></div>` : ""}
+    ${scatterChart(pts, { zeroBase: false, target: WEIGHT_GOAL, unit: " kg", trend: s.length > 1 ? trend.slice(-14) : null, empty: "Log your weight to start the trend." })}
+    ${forecastHtml(s, fore)}</div>`;
 
   if (s.length) {
     html += `<div class="seclabel">Recent entries</div>`;
@@ -3456,7 +3832,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) chec
   loadExListCache();
   loadTargetsCache();
   loadDailyCache();
-  buildDraft(currentDay);
+  if (!restoreDraft()) buildDraft(currentDay);
   render();              // show cached data instantly
   bootFromSheet();       // then one request pulls everything fresh from the sheet
 })();
