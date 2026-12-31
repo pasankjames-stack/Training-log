@@ -57,6 +57,10 @@
   /* ---- Header ---- */
   header { padding: 2px 2px 10px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
   #hdrTargets { display: none; }
+  .syncpill { display: none; border: none; border-radius: 20px; padding: 6px 11px; margin-left: auto; white-space: nowrap;
+    font-family: var(--display); font-weight: 600; font-size: 11.5px; cursor: pointer; background: var(--up-bg); color: var(--accent-ink); }
+  .syncpill.on { display: inline-block; }
+  .syncpill.wait { background: #FFF1D6; color: #85560A; }
   .hdr-l { display: flex; align-items: center; gap: 2px; }
   .hdr-back { display: none; border: none; background: transparent; padding: 4px 2px 0 0; margin-left: -4px; cursor: pointer; }
   .hdr-back svg { width: 24px; height: 24px; fill: none; stroke: var(--accent-ink); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
@@ -142,6 +146,7 @@
   .chip.up { background: var(--up-bg); color: var(--up); }
   .chip.hold { background: var(--hold-bg); color: var(--hold); }
   .chip.new { background: #E6EEF6; color: var(--ink-soft); }
+  .chip.ease { background: #FFF1D6; color: #85560A; }   /* coming back after a break */
 
   .sets { margin-top: 11px; display: flex; flex-direction: column; gap: 7px; }
   .set-row { display: grid; grid-template-columns: 32px 1fr 1fr 40px; gap: 8px; align-items: center; border-radius: 12px; padding: 3px; margin: -3px; transition: background .15s; }
@@ -444,6 +449,15 @@
   .mb-none { font-size:12px; color:var(--ink-faint); padding:4px 0; }
   .me-edit { width:100%; margin-top:8px; border:1.5px solid rgba(43,143,214,.35); background:transparent; border-radius:10px; padding:9px; font-family:var(--display); font-weight:600; font-size:12.5px; color:var(--accent-ink); cursor:pointer; }
 
+  /* ---- Meals: log a usual meal again ---- */
+  .usuals { margin-bottom:14px; }
+  .us-title { font-family:var(--display); font-weight:700; font-size:14px; margin:2px 2px 8px; }
+  .us-grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .us-btn { min-width:0; text-align:left; border:none; background:var(--card); border-radius:12px; padding:10px 12px; box-shadow:var(--shadow); cursor:pointer; color:var(--ink); }
+  .us-btn:active { background:var(--up-bg); }
+  .us-name { display:block; font-family:var(--display); font-weight:600; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .us-kcal { display:block; font-family:var(--mono); font-size:11px; color:var(--ink-soft); margin-top:2px; }
+
   /* ---- Meals: list of days, then one day ---- */
   .mdsec { font-family:var(--display); font-weight:700; font-size:14px; margin:2px 2px 10px; }
   .mdlist { display:flex; flex-direction:column; gap:8px; }
@@ -535,6 +549,7 @@
 <div class="app">
   <header>
     <div class="hdr-l"><button class="hdr-back" id="hdrBack" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><h1 id="homeTitle">Health Track</h1></div>
+    <button class="syncpill" id="syncPill" type="button"></button>
     <button class="nu-tbtn" id="hdrTargets">⚙ Targets</button>
   </header>
 
@@ -760,9 +775,11 @@ function renderIfIdle() {
 }
 
 // Apply the routine (Plan) + session history (Log) from a sheet payload.
-// The sheet is the source of truth for history — local storage is only an
-// offline fallback, overwritten here whenever the sheet is reachable.
-function applyLogAndPlan(payload) {
+// The sheet is the source of truth for history, except for changes it hasn't
+// confirmed yet (see "Unsynced workouts"): those are put back on top.
+// seq = _saveSeq when the request was sent; if a workout was saved while it was
+// in flight, the payload is already out of date and its history is ignored.
+function applyLogAndPlan(payload, seq) {
   // 1) Routine first, so exercise ids resolve against the current plan
   if (payload.plan) {
     let remote;
@@ -777,17 +794,19 @@ function applyLogAndPlan(payload) {
   refreshDays();
   if (editingDay && !plan[editingDay]) editingDay = null;
   // 2) History from the Log tab
-  const sess = reconstructSessions(payload.rows);
-  if (sess) { data.sessions = sess; }
+  if (seq == null || seq === _saveSeq) mergeHistory(payload);
   persist();
   // Don't wipe sets the user has already typed in
   if (draftDirty) reconcileDraft(currentDay); else buildDraft(currentDay);
+  if (hasUnsynced()) syncToSheet();
+  updateSyncPill();
 }
 function syncFromSheet() {
   if (!SHEET_SYNC_URL) return;
+  const seq = _saveSeq;
   jsonp(SHEET_SYNC_URL, (err, payload) => {
     if (err || !payload) return;
-    applyLogAndPlan(payload);
+    applyLogAndPlan(payload, seq);
     renderIfIdle();
   });
 }
@@ -796,13 +815,14 @@ function syncFromSheet() {
 // and the exercise list all come back together, then we render once.
 function bootFromSheet() {
   if (!SHEET_SYNC_URL) return;
+  const seq = _saveSeq;
   jsonp(SHEET_SYNC_URL + "?action=boot", (err, payload) => {
     if (err || !payload || !payload.boot) {
       // Older backend or a network hiccup — fall back to the individual pulls
       syncFromSheet(); refreshMeals(); refreshWeights(); refreshGoal(); fetchExercises();
       return;
     }
-    applyLogAndPlan(payload);
+    applyLogAndPlan(payload, seq);
     if (Array.isArray(payload.meals)) applyMealsPayload(payload); else applyDaily(payload.daily);
     if (payload.targets && Object.keys(payload.targets).length) applyTargets(payload.targets);
     if (Array.isArray(payload.weights)) applyWeightRows(payload.weights);
@@ -862,19 +882,133 @@ function uid() { return "ex" + Date.now().toString(36) + Math.floor(Math.random(
 function escHtml(t){return String(t).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));}
 function escAttr(t){return String(t).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));}
 
-// Mirror the whole log into your Google Sheet (fire-and-forget).
-// localStorage stays the source of truth, so a failed sync never loses data.
+// ---------- Unsynced workouts ----------
+// A POST to Apps Script can't be read back (no-cors), so "sent" doesn't mean
+// "arrived". Every saved or deleted workout is kept in this list until a fresh
+// read of the sheet shows it there. Until then it's re-applied on top of
+// whatever the sheet sends, and retried, so a workout saved with no signal
+// is never overwritten.
+const UNSYNCED_KEY = "ulp-unsynced-v1";
+let unsynced = { saves: {}, deletes: {} };   // saves: "date|day" -> { s: session, names }, deletes: "date|day" -> true
+let _saveSeq = 0;          // goes up on every local save / delete
+let _pulled = false;       // has the sheet's history been read since we last lost contact?
+let _syncing = false, _syncAgain = false;
+let _justSynced = false, _syncedTimer = null;
+
+function sessKey(s) { return s.date + "|" + s.day; }
+function unsyncedCount() { return Object.keys(unsynced.saves).length + Object.keys(unsynced.deletes).length; }
+function hasUnsynced() { return unsyncedCount() > 0; }
+function loadUnsynced() {
+  try {
+    const v = JSON.parse(localStorage.getItem(UNSYNCED_KEY) || "null");
+    if (v) unsynced = { saves: v.saves || {}, deletes: v.deletes || {} };
+  } catch (e) {}
+}
+function cacheUnsynced() { try { localStorage.setItem(UNSYNCED_KEY, JSON.stringify(unsynced)); } catch (e) {} }
+function markSaved(s) {
+  if (!SHEET_SYNC_URL) return;
+  const names = {};
+  sessionExercises(s).forEach(ex => { names[ex.id] = ex.name; });
+  delete unsynced.deletes[sessKey(s)];
+  unsynced.saves[sessKey(s)] = { s, names };
+  _saveSeq++; cacheUnsynced();
+}
+function markDeleted(list) {
+  if (!SHEET_SYNC_URL) return;
+  list.forEach(s => { delete unsynced.saves[sessKey(s)]; unsynced.deletes[sessKey(s)] = true; });
+  _saveSeq++; cacheUnsynced();
+}
+// Put unconfirmed changes back on top of the history
+function overlayUnsynced() {
+  if (!hasUnsynced()) return;
+  data.sessions = data.sessions.filter(s => !unsynced.deletes[sessKey(s)] && !unsynced.saves[sessKey(s)]);
+  Object.values(unsynced.saves).forEach(u => {
+    Object.keys(u.names || {}).forEach(id => { if (!exNameIn(id)) exNameById[id] = u.names[id]; });
+    data.sessions.push(u.s);
+  });
+  data.sessions.sort((a, b) => a.date.localeCompare(b.date));
+}
+// A session's contents as text, to compare the phone's copy with the sheet's
+function sessionSig(s) {
+  return sessionExercises(s).map(ex => String(ex.name).trim() + "=" + s.ex[ex.id].map((x, i) =>
+    [round1(+x.w || 0), +x.r || 0, (i === 0 && x.wu) ? "W" : "", x.u === "lb" ? "lb" : "", round2(+x.dist || 0)].join(":")).join(",")).sort().join("|");
+}
+// Take off the list whatever the sheet now shows
+function settleUnsynced(rows) {
+  if (!Array.isArray(rows) || !hasUnsynced()) return;
+  const onSheet = {};
+  (reconstructSessions(rows) || []).forEach(s => { onSheet[sessKey(s)] = sessionSig(s); });
+  Object.keys(unsynced.saves).forEach(k => {
+    // Compare with what these rows look like after a trip through the sheet
+    const back = reconstructSessions([[]].concat(rowsOfSession(unsynced.saves[k].s)));
+    if (back && back[0] && onSheet[k] === sessionSig(back[0])) delete unsynced.saves[k];
+  });
+  Object.keys(unsynced.deletes).forEach(k => { if (!(k in onSheet)) delete unsynced.deletes[k]; });
+  cacheUnsynced();
+}
+function mergeHistory(payload) {
+  if (!payload || !Array.isArray(payload.rows)) return;
+  const sess = reconstructSessions(payload.rows);
+  if (sess) data.sessions = sess;
+  settleUnsynced(payload.rows);
+  overlayUnsynced();
+  _pulled = true;
+}
+function pullLog() { return new Promise(res => jsonp(SHEET_SYNC_URL, (err, p) => res(err ? null : p))); }
+
+// Send the whole log to the sheet, then read it back to confirm it arrived.
+// Anything not confirmed stays on the list and is tried again later.
 async function syncToSheet() {
   if (!SHEET_SYNC_URL) return;
-  const rows = sessionRows();   // every exercise, even ones since removed from a routine
+  if (_syncing) { _syncAgain = true; return; }
+  if (navigator.onLine === false) { _pulled = false; updateSyncPill(); return; }
+  _syncing = true;
+  updateSyncPill();
   try {
-    await fetch(SHEET_SYNC_URL, {
-      method: "POST", mode: "no-cors",
-      headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body: JSON.stringify({ rows })
-    });
-  } catch (e) { /* offline or blocked — localStorage still has everything */ }
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt) await new Promise(r => setTimeout(r, 3000));
+      _syncAgain = false;
+      if (!_pulled) {
+        // The sheet is rewritten from this phone, so catch up with it first
+        const seq = _saveSeq, p = await pullLog();
+        if (!p || !Array.isArray(p.rows)) break;
+        if (seq !== _saveSeq) continue;
+        mergeHistory(p); await persist();
+      }
+      try {
+        await fetch(SHEET_SYNC_URL, {
+          method: "POST", mode: "no-cors",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({ rows: sessionRows() })
+        });
+      } catch (e) { _pulled = false; break; }   // offline or blocked
+      const after = await pullLog();
+      if (after) settleUnsynced(after.rows); else _pulled = false;
+      if (!hasUnsynced() && !_syncAgain) break;
+    }
+  } finally { _syncing = false; }
+  if (!hasUnsynced()) {
+    _justSynced = true;
+    clearTimeout(_syncedTimer);
+    _syncedTimer = setTimeout(() => { _justSynced = false; updateSyncPill(); }, 3000);
+  }
+  updateSyncPill();
 }
+function retryUnsynced() { if (hasUnsynced() && !_syncing) syncToSheet(); }
+// Small status button beside the title; hidden when everything is on the sheet
+function updateSyncPill() {
+  const el = document.getElementById("syncPill");
+  if (!el) return;
+  const n = unsyncedCount();
+  const txt = _syncing ? "Syncing…" : n ? `${n} not synced · Retry` : _justSynced ? "Synced ✓" : "";
+  el.textContent = txt;
+  el.className = "syncpill" + (txt ? " on" : "") + (n && !_syncing ? " wait" : "");
+  el.onclick = retryUnsynced;
+}
+window.addEventListener("online", retryUnsynced);
+window.addEventListener("offline", () => { _pulled = false; updateSyncPill(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) retryUnsynced(); });
+setInterval(retryUnsynced, 60 * 1000);
 
 // Seed: today's Lower A calibration session
 function seed() {
@@ -910,7 +1044,30 @@ function unitLabel(ex) { return ex.type === "time" ? "min" : ex.type === "sec" ?
 
 // Suggestion based on the last time this exercise was done
 // (warm-ups don't count; the weight step follows the unit you're logging in)
-function suggestion(ex, sets, unit) {
+// Longest run of days without any workout since `date` (up to today). Measured
+// across all routines, so the normal wait between two Upper Bs isn't a break.
+const BREAK_DAYS = 14, BREAK_CUT = 0.9;   // 2+ weeks off: start about 10% lighter
+function breakSince(date) {
+  const today = isoToday();
+  const ds = [...new Set(data.sessions.map(s => s.date))].filter(d => d > date && d < today).sort();
+  let max = 0, prev = date;
+  ds.concat(today).forEach(d => {
+    max = Math.max(max, Math.round((new Date(d + "T00:00:00") - new Date(prev + "T00:00:00")) / 86400000));
+    prev = d;
+  });
+  return max;
+}
+function suggestion(ex, sets, unit, date) {
+  const off = date ? breakSince(date) : 0;
+  if (off >= BREAK_DAYS && workingSets(sets).some(s => +s.r > 0)) {
+    const top = Math.max(0, ...workingSets(sets).map(s => +s.w || 0));
+    let tip = "ease back in";
+    if (ex.type === "kg" && top > 0) {
+      tip = unit === "lb" ? `start near ${Math.round(lbOf(top) * BREAK_CUT)} lb`
+                          : `start near ${Math.round(top * BREAK_CUT * 2) / 2} kg`;
+    }
+    return { cls:"ease", text:`${off}-day break — ${tip}` };
+  }
   if (ex.type === "time") {
     const secs = Math.max(0, ...(sets || []).map(x => (x && +x.r) || 0));
     if (!secs) return { cls:"new", text:"First time — start easy" };
@@ -996,15 +1153,14 @@ function sessionExercises(s) {
 // Flat Log rows for the sheet / CSV:
 // [date, day, exercise, set, weight_kg, reps (seconds for timed cardio), warmup ("W"),
 //  unit ("lb" or blank = kg), distance_km (timed cardio only)]
-function sessionRows() {
+function sessionRows() { return data.sessions.flatMap(rowsOfSession); }
+function rowsOfSession(s) {
   const rows = [];
-  data.sessions.forEach(s => {
-    sessionExercises(s).forEach(ex => {
-      s.ex[ex.id].forEach((x, i) => rows.push([s.date, s.day, ex.name, i+1,
-        ex.type==="kg"?(x.w===""||x.w==null?"":x.w):(ex.type==="time"?"":"BW"), x.r===""||x.r==null?"":x.r,
-        (i === 0 && x.wu) ? "W" : "", (ex.type==="kg" && x.u==="lb") ? "lb" : "",
-        hasDist(x) ? x.dist : ""]));
-    });
+  sessionExercises(s).forEach(ex => {
+    s.ex[ex.id].forEach((x, i) => rows.push([s.date, s.day, ex.name, i+1,
+      ex.type==="kg"?(x.w===""||x.w==null?"":x.w):(ex.type==="time"?"":"BW"), x.r===""||x.r==null?"":x.r,
+      (i === 0 && x.wu) ? "W" : "", (ex.type==="kg" && x.u==="lb") ? "lb" : "",
+      hasDist(x) ? x.dist : ""]));
   });
   return rows;
 }
@@ -1069,7 +1225,7 @@ function goTab(tab) {
   if (tab === "log") logPicked = false;   // always open on the routine list
   if (tab === "meals") { if (mealStage === "idle") mealDay = null; mealView = "main"; mealWeek = 0; histLimit = 8; mealOpenTs = null; mealDeleteTs = null; }
   render();
-  if (tab === "meals") refreshMeals();
+  if (tab === "meals") { refreshMeals(); seedUsuals(); }
   else if (tab === "weight") refreshWeights();
   else if (tab === "edit") refreshExercises();
 }
@@ -1082,7 +1238,7 @@ function wireHome() {
   const hb = document.getElementById("hdrBack");
   if (hb) hb.onclick = mealBack;
   const tb = document.getElementById("hdrTargets");
-  if (tb) tb.onclick = () => { targetDraft = null; goTab("targets"); };
+  if (tb) tb.onclick = () => { targetDraft = null; targetsFrom = "nutrition"; goTab("targets"); };
 }
 
 // ---------- Title icons (inline SVG, teal line style) ----------
@@ -1251,10 +1407,10 @@ function exerciseProgressHtml() {
 // ---------- Home: Today card (next workout + protein) ----------
 // Daily nutrition targets — edited on the Targets screen, saved to the sheet.
 // Calories, added sugar and sat fat are limits (stay under); protein is a goal (reach it).
-const DEFAULT_TARGETS = { kcal: 2000, protein: 135, sugar: 25, satfat: 22 };
+const DEFAULT_TARGETS = { kcal: 2000, protein: 135, sugar: 25, satfat: 22, workouts: 3 };
 const TARGETS_KEY = "ulp-targets-v1";
-let KCAL_TARGET = 2000, PROTEIN_TARGET = 135, SUGAR_LIMIT = 25, SATFAT_LIMIT = 22;
-function currentTargets() { return { kcal: KCAL_TARGET, protein: PROTEIN_TARGET, sugar: SUGAR_LIMIT, satfat: SATFAT_LIMIT }; }
+let KCAL_TARGET = 2000, PROTEIN_TARGET = 135, SUGAR_LIMIT = 25, SATFAT_LIMIT = 22, WORKOUT_TARGET = 3;
+function currentTargets() { return { kcal: KCAL_TARGET, protein: PROTEIN_TARGET, sugar: SUGAR_LIMIT, satfat: SATFAT_LIMIT, workouts: WORKOUT_TARGET }; }
 function applyTargets(t) {
   if (!t || typeof t !== "object") return;
   const v = k => (+t[k] > 0 ? +t[k] : null);
@@ -1262,15 +1418,18 @@ function applyTargets(t) {
   if (v("protein")) PROTEIN_TARGET = v("protein");
   if (v("sugar")) SUGAR_LIMIT = v("sugar");
   if (v("satfat")) SATFAT_LIMIT = v("satfat");
+  if (v("workouts")) WORKOUT_TARGET = Math.max(1, Math.round(v("workouts")));
   try { localStorage.setItem(TARGETS_KEY, JSON.stringify(currentTargets())); } catch (e) {}
 }
 function loadTargetsCache() { try { const v = localStorage.getItem(TARGETS_KEY); if (v) applyTargets(JSON.parse(v)); } catch (e) {} }
 function pushTargetsToSheet() {
   if (!SHEET_SYNC_URL) return;
+  const targets = currentTargets();
+  delete targets.workouts;   // Code.gs only knows the food targets; this one stays on the phone
   try {
     fetch(SHEET_SYNC_URL, { method: "POST", mode: "no-cors",
       headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body: JSON.stringify({ action: "saveTargets", token: APP_TOKEN, targets: currentTargets() }) });
+      body: JSON.stringify({ action: "saveTargets", token: APP_TOKEN, targets }) });
   } catch (e) { /* offline — local copy is still saved */ }
 }
 
@@ -1353,7 +1512,8 @@ function proteinCardHtml(today) {
 function renderHome() {
   const sessions = dashSessions();
   const today = isoToday();
-  const week = sessions.filter(s => daysAgo(s.date) <= 6).length;
+  const monday = weekDates(0)[0];
+  const week = sessions.filter(s => s.date >= monday && s.date <= today).length;   // Monday to Sunday
   const last = sessions.length ? sessions[sessions.length - 1] : null;
   const ago = last ? daysAgo(last.date) : null;
   const lastTxt = last ? (ago <= 0 ? "Today" : ago === 1 ? "Yesterday" : ago + " days ago") : "\u2014";
@@ -1363,7 +1523,7 @@ function renderHome() {
 
   let html = `<div class="stats four">
     <div class="stat"><div class="lbl">Current weight</div><div class="val">${curW != null ? curW : "\u2014"}<small> kg</small></div></div>
-    <div class="stat"><div class="lbl">Last 7 days</div><div class="val">${week}</div></div>
+    <div class="stat tap" id="weekStat"><div class="lbl">This week</div><div class="val">${week}<small> of ${WORKOUT_TARGET}${week >= WORKOUT_TARGET ? " ✓" : ""}</small></div></div>
     <div class="stat"><div class="lbl">Last trained</div><div class="val" style="font-size:12.5px">${lastTxt}</div></div>
     <div class="stat tap" data-nut="kcal"><div class="lbl">Calories today</div><div class="val">${Math.round(kcalToday) || 0}<small> /${KCAL_TARGET}</small></div></div>
   </div>`;
@@ -1411,6 +1571,7 @@ function renderHome() {
   view.querySelectorAll("[data-nut]").forEach(el => el.onclick = () => openNutrition(el.dataset.nut));
   const tdGo = document.getElementById("tdGo");
   if (tdGo) tdGo.onclick = () => startWorkout(tdGo.dataset.day);
+  document.getElementById("weekStat").onclick = () => { targetDraft = null; targetsFrom = "home"; goTab("targets"); window.scrollTo(0, 0); };
   const wCard = document.getElementById("wCard");
   if (wCard) wCard.onclick = () => { goTab("weight"); window.scrollTo(0, 0); };
   fitHome();
@@ -1625,7 +1786,9 @@ function renderNutrition() {
 
 // ---------- Targets screen ----------
 let targetDraft = null;   // unsaved edits, kept if the screen redraws while editing
+let targetsFrom = "nutrition";   // screen to go back to: "nutrition" | "home"
 const TARGET_ROWS = [
+  ["workouts", "Workouts", "goal", "Goal · each week", "/ wk"],
   ["kcal", "Calories", "lim", "Limit · stay under", "kcal"],
   ["protein", "Protein", "goal", "Goal · aim to reach", "g"],
   ["sugar", "Added sugar", "lim", "Limit · stay under", "g"],
@@ -1634,20 +1797,20 @@ const TARGET_ROWS = [
 function renderTargets() {
   const t = targetDraft || currentTargets();
   view.innerHTML = `
-    <div class="nu-top"><h1>Targets</h1><button class="nu-back" id="tgBack">← Nutrition</button></div>
-    <div class="tg-intro">Daily targets used on the Home screen and the Nutrition charts.</div>
+    <div class="nu-top"><h1>Targets</h1><button class="nu-back" id="tgBack">← ${targetsFrom === "home" ? "Home" : "Nutrition"}</button></div>
+    <div class="tg-intro">Your weekly workout goal and daily food targets.</div>
     ${TARGET_ROWS.map(r => `
       <div class="tg-row"><div class="tg-l"><div class="tg-n">${r[1]}</div><div class="tg-k ${r[2]}">${r[3]}</div></div>
         <label class="tg-in"><input inputmode="decimal" data-tk="${r[0]}" value="${escAttr(String(t[r[0]]))}"><span class="u">${r[4]}</span></label></div>`).join("")}
     <button class="tg-save" id="tgSave">Save targets</button>
     <div class="tg-hint" id="tgHint"></div>
     <button class="tg-reset" id="tgReset">Reset to defaults</button>
-    <div class="tg-note">Saved to your Google Sheet, so they're the same on every device.</div>`;
+    <div class="tg-note">Food targets are saved to your Google Sheet, so they're the same on every device. The workout goal is kept on this device.</div>`;
   view.querySelectorAll("input[data-tk]").forEach(inp => inp.oninput = () => {
     targetDraft = targetDraft || currentTargets();
     targetDraft[inp.dataset.tk] = inp.value;
   });
-  document.getElementById("tgBack").onclick = () => { targetDraft = null; goTab("nutrition"); };
+  document.getElementById("tgBack").onclick = () => { targetDraft = null; goTab(targetsFrom); };
   document.getElementById("tgReset").onclick = () => {
     targetDraft = Object.assign({}, DEFAULT_TARGETS);
     renderTargets();
@@ -1663,8 +1826,8 @@ function renderTargets() {
     applyTargets(vals);
     pushTargetsToSheet();
     targetDraft = null;
-    nutMsg = "Targets saved ✓";
-    goTab("nutrition");
+    if (targetsFrom === "nutrition") nutMsg = "Targets saved ✓";
+    goTab(targetsFrom);
   };
 }
 
@@ -1707,7 +1870,7 @@ function renderLog() {
     if (ex.type === "time") { html += timeCardHtml(ex, last); return; }
     const showWeight = ex.type === "kg";
     const wUnit = showWeight ? (draftUnit[ex.id] || "kg") : "";
-    const sug = suggestion(ex, last && last.sets, wUnit);
+    const sug = suggestion(ex, last && last.sets, wUnit, last && last.date);
     const targetStr = ex.type === "sec"
       ? `${ex.sets} × ${ex.lo}–${ex.hi}s`
       : (ex.lo === ex.hi ? `${ex.sets} × ${ex.lo}` : `${ex.sets} × ${ex.lo}–${ex.hi}`);
@@ -1787,7 +1950,7 @@ function renderLog() {
 // Timed cardio card: minutes, seconds, distance (if the machine has one), done box
 function timeCardHtml(ex, last) {
   const eid = escAttr(ex.id), s = draft[ex.id][0], du = ex.dist || "";
-  const sug = suggestion(ex, last && last.sets, "");
+  const sug = suggestion(ex, last && last.sets, "", last && last.date);
   const target = ex.lo === ex.hi ? `${ex.lo} min` : `${ex.lo}–${ex.hi} min`;
   const cols = du ? "time3" : "time2";
   const fld = (k, mode, unit) => `<div class="field"><input inputmode="${mode}" data-ex="${eid}" data-i="0" data-k="${k}" value="${escAttr(String(s[k] == null ? "" : s[k]))}" placeholder="–"><span class="unit">${unit}</span></div>`;
@@ -1860,11 +2023,11 @@ async function saveSession() {
   if (idx >= 0) data.sessions[idx] = entry; else data.sessions.push(entry);
 
   const ok = await persist();
-  if (ok) { syncToSheet(); draftDirty = false; }
+  if (ok) { markSaved(entry); syncToSheet(); draftDirty = false; }
   hint.textContent = ok
-    ? (SHEET_SYNC_URL ? "Saved ✓  — synced to your sheet" : "Saved ✓  — carried into your history")
+    ? (SHEET_SYNC_URL ? (navigator.onLine === false ? "Saved on this phone ✓  — will sync when you're back online" : "Saved on this phone ✓  — sending to your sheet…") : "Saved ✓  — carried into your history")
     : "Couldn't save — try again";
-  if (ok) setTimeout(() => { hint.textContent = ""; render(); }, 1200);
+  if (ok) setTimeout(() => { hint.textContent = ""; render(); }, 1800);
 }
 
 function renderHistory() {
@@ -1933,6 +2096,7 @@ async function deleteWorkout(target) {
   data.sessions = data.sessions.filter(s => !(s.date === target.date && s.day === target.day));
   histDeleteKey = null;
   await persist();
+  markDeleted([target]);
   syncToSheet();
   if (currentDay === target.day && !draftDirty) buildDraft(currentDay);   // refresh "last time" prefill
   render();
@@ -1966,6 +2130,7 @@ function armReset() {
 }
 
 async function doReset() {
+  markDeleted(data.sessions);
   data = { sessions: [], seeded: true };   // stay empty, don't re-seed on reload
   await persist();
   syncToSheet();
@@ -2362,6 +2527,78 @@ function applyMealsPayload(payload) {
   Object.keys(dayExtra).forEach(d => { if (isCovered(d)) delete dayExtra[d]; });
   cacheMeals();
   applyDaily(payload.daily);
+  learnMeals(meals, m => isCovered(m.date));
+}
+
+// ---------- Usual meals (one tap to log again) ----------
+// A small on-phone list of past meals with their items and grams. It outlives the
+// recent-meals window, so usual meals are still offered after a few weeks off.
+const USUALS_KEY = "ulp-usuals-v1", USUALS_SEEDED_KEY = "ulp-usuals-seeded-v1";
+let usualMeals = [];   // [{ ts, date, label, kcal, protein, items }] newest first
+let _seedingUsuals = false;
+function loadUsuals() { try { usualMeals = JSON.parse(localStorage.getItem(USUALS_KEY) || "[]") || []; } catch (e) { usualMeals = []; } }
+function cacheUsuals() { try { localStorage.setItem(USUALS_KEY, JSON.stringify(usualMeals)); } catch (e) {} }
+// Add these meals; first drop any that `replaces` says this list is the full truth for
+function learnMeals(list, replaces) {
+  const have = new Set(list.map(m => +m.ts));
+  usualMeals = usualMeals.filter(m => !have.has(+m.ts) && !replaces(m))
+    .concat(list.map(m => ({ ts: m.ts, date: m.date, label: m.label, kcal: m.kcal, protein: m.protein, items: m.items })))
+    .sort((a, b) => b.ts - a.ts).slice(0, 120);
+  cacheUsuals();
+}
+// Most often logged first, then most recent; each meal name once
+function topUsuals() {
+  const by = {};
+  usualMeals.forEach(m => {
+    const k = String(m.label || "").trim().toLowerCase();
+    if (!k) return;
+    if (by[k]) by[k].n++; else by[k] = { n: 1, m };   // newest version wins
+  });
+  return Object.values(by).sort((a, b) => b.n - a.n || b.m.ts - a.m.ts).slice(0, 4).map(x => x.m);
+}
+function usualsHtml() {
+  const list = topUsuals();
+  if (!list.length) return "";
+  return `<div class="usuals"><div class="us-title">Log again</div><div class="us-grid">`
+    + list.map(m => `<button class="us-btn" data-usual="${m.ts}"><span class="us-name">${escHtml(m.label)}</span><span class="us-kcal">${Math.round(+m.kcal) || "–"} kcal · ${Math.round(+m.protein) || "–"} g</span></button>`).join("")
+    + `</div></div>`;
+}
+function wireUsuals() {
+  view.querySelectorAll("[data-usual]").forEach(b => b.onclick = () => relogMeal(+b.dataset.usual, mealDay || isoToday()));
+}
+// Send the same foods and grams again. The sheet still estimates it, so the old
+// figures go along as a note to keep the result close to last time.
+function relogMeal(ts, date) {
+  const m = usualMeals.find(x => +x.ts === +ts) || meals.find(x => +x.ts === +ts) || Object.values(dayExtra).flat().find(x => +x.ts === +ts);
+  if (!m) return;
+  if (mealStage !== "idle") { mealHint("Finish or cancel the meal you're adding first."); return; }
+  if (navigator.onLine === false) { mealHint("No signal — try again when you're online."); return; }
+  resetPendingMeal();
+  mealDeleteTs = null; mealOpenTs = null;
+  pendingTs = Date.now();
+  pendingDate = date;
+  pendingItems = m.items && m.items.length
+    ? m.items.map(it => ({ name: it.name || "", qty: it.grams || 1, unit: it.grams ? "g" : "serving" }))
+    : [{ name: m.label || "", qty: 1, unit: "serving" }];
+  pendingOil = "none";      // any oil the first estimate added is already a line item
+  pendingNote = `Repeat of an earlier meal, "${m.label}", estimated at ${m.kcal} kcal and ${m.protein} g protein. Keep the same name and figures.`;
+  confirmMeal();
+  window.scrollTo(0, 0);
+}
+// Once per device: read the last few logged days so the list isn't empty at first
+async function seedUsuals() {
+  try { if (localStorage.getItem(USUALS_SEEDED_KEY)) return; } catch (e) { return; }
+  if (_seedingUsuals || !SHEET_SYNC_URL || !dailyServer.length) return;
+  _seedingUsuals = true;
+  const days = dailyServer.map(r => r && String(r[0])).filter(d => d && !isCovered(d)).sort().reverse().slice(0, 8);
+  let ok = true;
+  for (const d of days) {
+    const p = await new Promise(res => jsonp(SHEET_SYNC_URL + "?action=getMealsDay&date=" + encodeURIComponent(d), (err, x) => res(err ? null : x)));
+    if (p && Array.isArray(p.meals)) learnMeals(mapMealRows(p.meals), m => m.date === d); else ok = false;
+  }
+  _seedingUsuals = false;
+  if (ok) { try { localStorage.setItem(USUALS_SEEDED_KEY, "1"); } catch (e) {} }
+  if (currentTab === "meals") renderIfIdle();
 }
 function mapMealRows(rows) {
   return rows.map(r => {
@@ -2437,7 +2674,7 @@ function pollForMeal(ts, date, tries, cb) {
     if (!err && payload && Array.isArray(payload.meals)) {
       const found = payload.meals.find(r => +r[0] === ts);
       if (found) {
-        if (oldDay) { dayExtra[date] = mapMealRows(payload.meals); delete dayLoad[date]; }
+        if (oldDay) { dayExtra[date] = mapMealRows(payload.meals); delete dayLoad[date]; learnMeals(dayExtra[date], m => m.date === date); }
         else applyMealsPayload(payload);
         cb(null, found); return;
       }
@@ -2451,7 +2688,7 @@ function fetchMealDay(date) {
   if (!SHEET_SYNC_URL || dayLoad[date] === "loading") return;
   dayLoad[date] = "loading";
   jsonp(SHEET_SYNC_URL + "?action=getMealsDay&date=" + encodeURIComponent(date), (err, payload) => {
-    if (!err && payload && Array.isArray(payload.meals)) { dayExtra[date] = mapMealRows(payload.meals); delete dayLoad[date]; }
+    if (!err && payload && Array.isArray(payload.meals)) { dayExtra[date] = mapMealRows(payload.meals); delete dayLoad[date]; learnMeals(dayExtra[date], m => m.date === date); }
     else dayLoad[date] = "error";
     if (["meals", "home", "nutrition"].includes(currentTab)) renderIfIdle();
   });
@@ -2559,6 +2796,7 @@ function cancelMeal() {
 // the sheet delete keeps it from reappearing on the next refresh.
 function deleteMeal(ts) {
   meals = meals.filter(m => +m.ts !== +ts);
+  usualMeals = usualMeals.filter(m => +m.ts !== +ts); cacheUsuals();
   Object.keys(dayExtra).forEach(d => { dayExtra[d] = dayExtra[d].filter(m => +m.ts !== +ts); });
   cacheMeals();
   mealDeleteTs = null;
@@ -2696,11 +2934,12 @@ function mealActsHtml() {
 // Main list: Snap / Add, the last 7 days, and History
 function renderMealMain() {
   const totals = dayTotals();
-  view.innerHTML = mealActsHtml() + `<div class="mealhint" id="mealHint"></div>`
+  view.innerHTML = mealActsHtml() + `<div class="mealhint" id="mealHint"></div>` + usualsHtml()
     + `<div class="mdsec">${ic("meal")}Last 7 days</div>`
     + dayRowsHtml(weekOfDays(0), totals)
     + `<div class="mdnav"><button class="toolbtn" id="mdHist">History</button></div>`;
   wireDayRows();
+  wireUsuals();
   document.getElementById("mdHist").onclick = () => { mealView = "hist"; renderMeals(); window.scrollTo(0, 0); };
   const file = document.getElementById("mealFile");
   if (file) file.onchange = onMealPhoto;              // logs to today
@@ -2764,7 +3003,8 @@ function mealEntryHtml(m) {
     brk = `<div class="me-break">` + (m.items && m.items.length
       ? m.items.map(it => `<div class="mb-row"><span class="mb-name">${escHtml(it.name)}${it.grams ? " · " + it.grams + " g" : ""}</span><span class="mb-val">${itemFigures(it)}</span></div>`).join("")
       : `<div class="mb-none">No item breakdown — this meal was logged before itemised estimates.</div>`)
-      + `<button class="me-edit" data-mealedit="${m.ts}">Edit &amp; re-estimate</button></div>`;
+      + `<button class="me-edit" data-mealedit="${m.ts}">Edit &amp; re-estimate</button>
+        <button class="me-edit" data-mealagain="${m.ts}">Log again today</button></div>`;
   }
   return `<div class="mealentry tap" data-mealopen="${m.ts}">
     <div class="me-top"><span class="me-label">${escHtml(m.label || "meal")}</span>
@@ -2811,6 +3051,7 @@ function renderMealDay(date) {
   }
 
   html += `<div class="mealhint" id="mealHint"></div>`;
+  if (mealStage === "idle") html += usualsHtml();
 
   if (!list) {
     html += dayLoad[date] === "error"
@@ -2841,6 +3082,9 @@ function renderMealDay(date) {
     if (mealStage !== "idle") { mealHint("Finish or cancel the meal you're adding first."); return; }
     editMeal(+b.dataset.mealedit);
   });
+
+  view.querySelectorAll("[data-mealagain]").forEach(b => b.onclick = (e) => { e.stopPropagation(); relogMeal(+b.dataset.mealagain, isoToday()); });
+  wireUsuals();
 
   if (mealStage === "idle") {
     const file = document.getElementById("mealFile");
@@ -3067,6 +3311,10 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) chec
 // ---------- Boot ----------
 (async () => {
   await load();
+  loadUnsynced();
+  overlayUnsynced();
+  updateSyncPill();
+  loadUsuals();
   loadMealsCache();
   loadWeightCache();
   loadGoal();
