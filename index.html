@@ -451,6 +451,7 @@
 
   /* ---- Meals: log a usual meal again ---- */
   .usuals { margin-bottom:14px; }
+  .me-wait { display:inline-block; margin-top:8px; border-radius:20px; padding:4px 10px; background:#FFF1D6; color:#85560A; font-family:var(--display); font-weight:600; font-size:11px; }
   .us-title { font-family:var(--display); font-weight:700; font-size:14px; margin:2px 2px 8px; }
   .us-grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
   .us-btn { min-width:0; text-align:left; border:none; background:var(--card); border-radius:12px; padding:10px 12px; box-shadow:var(--shadow); cursor:pointer; color:var(--ink); }
@@ -738,7 +739,14 @@ async function persist() {
 }
 
 // Save plan edits locally, then push them to the sheet so other devices get them
-function savePlan() { data.plan = plan; persist(); pushPlanToSheet(); }
+function savePlan() {
+  data.plan = plan; persist();
+  if (!SHEET_SYNC_URL) return;
+  unsynced.plan = JSON.stringify(plan);     // kept until the sheet shows this exact routine
+  _saveSeq++; cacheUnsynced();
+  clearTimeout(_planPushTimer);
+  _planPushTimer = setTimeout(syncExtras, 1200);
+}
 
 // --- Cross-device plan sync (via the same Google Sheet web app) ---
 function jsonp(url, cb, timeoutMs) {
@@ -753,6 +761,7 @@ function jsonp(url, cb, timeoutMs) {
   document.body.appendChild(sc);
 }
 let _planPushTimer = null;
+// For automatic clean-ups only; edits you make go through savePlan, which confirms them
 function pushPlanToSheet() {
   if (!SHEET_SYNC_URL) return;
   clearTimeout(_planPushTimer);
@@ -781,7 +790,10 @@ function renderIfIdle() {
 // in flight, the payload is already out of date and its history is ignored.
 function applyLogAndPlan(payload, seq) {
   // 1) Routine first, so exercise ids resolve against the current plan
-  if (payload.plan) {
+  settlePlan(payload);
+  if (unsynced.plan || (seq != null && seq !== _saveSeq)) {
+    // This phone has routine edits the sheet hasn't confirmed (or this reply is out of date): keep ours
+  } else if (payload.plan) {
     let remote;
     try { remote = JSON.parse(payload.plan); } catch (e) { remote = null; }
     if (remote && Object.keys(remote).length && JSON.stringify(remote) !== JSON.stringify(plan)) {
@@ -798,7 +810,7 @@ function applyLogAndPlan(payload, seq) {
   persist();
   // Don't wipe sets the user has already typed in
   if (draftDirty) reconcileDraft(currentDay); else buildDraft(currentDay);
-  if (hasUnsynced()) syncToSheet();
+  retryUnsynced();
   updateSyncPill();
 }
 function syncFromSheet() {
@@ -887,21 +899,28 @@ function escAttr(t){return String(t).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt
 // "arrived". Every saved or deleted workout is kept in this list until a fresh
 // read of the sheet shows it there. Until then it's re-applied on top of
 // whatever the sheet sends, and retried, so a workout saved with no signal
-// is never overwritten.
+// is never overwritten. Routine edits and meals work the same way (syncExtras).
 const UNSYNCED_KEY = "ulp-unsynced-v1";
-let unsynced = { saves: {}, deletes: {} };   // saves: "date|day" -> { s: session, names }, deletes: "date|day" -> true
+// saves: "date|day" -> { s: session, names }     deletes: "date|day" -> true
+// plan: the edited routine as JSON, or null
+// meals: ts -> { ts, date, items, note, oil, replaceTs, known, label, sentAt }     mealDeletes: ts -> date
+let unsynced = { saves: {}, deletes: {}, plan: null, meals: {}, mealDeletes: {} };
 let _saveSeq = 0;          // goes up on every local save / delete
 let _pulled = false;       // has the sheet's history been read since we last lost contact?
 let _syncing = false, _syncAgain = false;
 let _justSynced = false, _syncedTimer = null;
 
 function sessKey(s) { return s.date + "|" + s.day; }
-function unsyncedCount() { return Object.keys(unsynced.saves).length + Object.keys(unsynced.deletes).length; }
-function hasUnsynced() { return unsyncedCount() > 0; }
+function hasUnsynced() { return Object.keys(unsynced.saves).length + Object.keys(unsynced.deletes).length > 0; }   // workouts
+function hasUnsyncedMeals() { return Object.keys(unsynced.meals).length + Object.keys(unsynced.mealDeletes).length > 0; }
+function hasUnsyncedExtras() { return !!unsynced.plan || hasUnsyncedMeals(); }
+function unsyncedCount() {
+  return [unsynced.saves, unsynced.deletes, unsynced.meals, unsynced.mealDeletes].reduce((a, o) => a + Object.keys(o).length, 0) + (unsynced.plan ? 1 : 0);
+}
 function loadUnsynced() {
   try {
     const v = JSON.parse(localStorage.getItem(UNSYNCED_KEY) || "null");
-    if (v) unsynced = { saves: v.saves || {}, deletes: v.deletes || {} };
+    if (v) unsynced = { saves: v.saves || {}, deletes: v.deletes || {}, plan: v.plan || null, meals: v.meals || {}, mealDeletes: v.mealDeletes || {} };
   } catch (e) {}
 }
 function cacheUnsynced() { try { localStorage.setItem(UNSYNCED_KEY, JSON.stringify(unsynced)); } catch (e) {} }
@@ -987,22 +1006,130 @@ async function syncToSheet() {
       if (!hasUnsynced() && !_syncAgain) break;
     }
   } finally { _syncing = false; }
-  if (!hasUnsynced()) {
+  syncFinished();
+}
+function syncFinished() {
+  if (!unsyncedCount()) {
     _justSynced = true;
     clearTimeout(_syncedTimer);
     _syncedTimer = setTimeout(() => { _justSynced = false; updateSyncPill(); }, 3000);
   }
   updateSyncPill();
 }
-function retryUnsynced() { if (hasUnsynced() && !_syncing) syncToSheet(); }
+
+// ---- Routine edits and meals ----
+let _syncingX = false, _againX = false;
+const MEAL_RESEND_MS = 120000;   // an estimate can take a while: never send the same meal twice within 2 min
+function samePlan(a, b) { try { return JSON.stringify(JSON.parse(a)) === JSON.stringify(JSON.parse(b)); } catch (e) { return false; } }
+function settlePlan(payload) {
+  if (unsynced.plan && payload && payload.plan && samePlan(payload.plan, unsynced.plan)) { unsynced.plan = null; cacheUnsynced(); }
+}
+// Meals the sheet now shows (or no longer shows, for deletes) come off the list.
+// complete(date) = is `list` every meal for that date?
+function settleMeals(list, complete) {
+  if (!hasUnsyncedMeals()) return;
+  const seen = new Set(list.map(m => String(+m.ts)));
+  Object.keys(unsynced.meals).forEach(ts => { if (seen.has(ts)) delete unsynced.meals[ts]; });
+  Object.keys(unsynced.mealDeletes).forEach(ts => { if (!seen.has(ts) && complete(unsynced.mealDeletes[ts])) delete unsynced.mealDeletes[ts]; });
+  cacheUnsynced(); updateSyncPill();
+}
+// How a meal looks in the app until the sheet confirms it
+function pendingMeal(q) {
+  const k = q.known || {};
+  return { ts: q.ts, date: q.date, label: q.label, kcal: k.kcal || "", protein: k.protein || "", items: k.items || null,
+           sugar: k.sugar == null ? null : k.sugar, satfat: k.satfat == null ? null : k.satfat, pending: true };
+}
+function overlayMeals(list, inScope) {
+  const seen = new Set(list.map(m => String(+m.ts)));
+  return list.filter(m => !(String(+m.ts) in unsynced.mealDeletes))
+    .concat(Object.values(unsynced.meals).filter(q => inScope(q.date) && !seen.has(String(q.ts))).map(pendingMeal))
+    .sort((a, b) => b.ts - a.ts);
+}
+// Take in a full list for one older day
+function setDayMeals(date, rows) {
+  const list = mapMealRows(rows);
+  settleMeals(list, d => d === date);
+  dayExtra[date] = overlayMeals(list, d => d === date);
+  delete dayLoad[date];
+  learnMeals(list, m => m.date === date);
+}
+function queueMeal(q) {
+  unsynced.meals[q.ts] = q; cacheUnsynced();
+  if (isCovered(q.date) || !mealsFrom) { meals = overlayMeals(meals.filter(m => !m.pending), d => isCovered(d) || !mealsFrom); cacheMeals(); }
+  else if (dayExtra[q.date]) dayExtra[q.date] = overlayMeals(dayExtra[q.date].filter(m => !m.pending), d => d === q.date);
+  updateSyncPill();
+}
+function postJson(body) {
+  return fetch(SHEET_SYNC_URL, { method: "POST", mode: "no-cors",
+    headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(body) });
+}
+function pull(query) { return new Promise(res => jsonp(SHEET_SYNC_URL + query, (err, p) => res(err ? null : p))); }
+// Read back every day that has an unconfirmed meal. False if any read failed.
+async function checkMeals() {
+  const p = await pull("?action=getMeals");
+  if (!p || !Array.isArray(p.meals)) return false;
+  applyMealsPayload(p);
+  const old = [...new Set(Object.values(unsynced.meals).map(q => q.date).concat(Object.values(unsynced.mealDeletes)))].filter(d => mealsFrom && d < mealsFrom);
+  for (const d of old) {
+    const o = await pull("?action=getMealsDay&date=" + encodeURIComponent(d));
+    if (!o || !Array.isArray(o.meals)) return false;
+    setDayMeals(d, o.meals);
+  }
+  return true;
+}
+async function syncExtras() {
+  if (!SHEET_SYNC_URL) return;
+  if (_syncingX) { _againX = true; return; }
+  if (!hasUnsyncedExtras()) return;
+  if (navigator.onLine === false) { updateSyncPill(); return; }
+  _syncingX = true;
+  updateSyncPill();
+  let sent = false;
+  try {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt) await new Promise(r => setTimeout(r, 3000));
+      _againX = false;
+      if (unsynced.plan) {
+        await postJson({ plan: unsynced.plan });
+        settlePlan(await pullLog());
+      }
+      if (hasUnsyncedMeals()) {
+        // Sent before, but not seen yet? Look before sending it again.
+        const tried = Object.values(unsynced.meals).some(q => q.sentAt);
+        if (tried && !(await checkMeals())) break;
+        for (const q of Object.values(unsynced.meals).sort((a, b) => a.ts - b.ts)) {
+          if (!unsynced.meals[q.ts] || (q.sentAt && Date.now() - q.sentAt < MEAL_RESEND_MS)) continue;
+          q.sentAt = Date.now(); cacheUnsynced(); sent = true;
+          try {
+            await postJson({ action: "finalizeMeal", token: APP_TOKEN, ts: q.ts, date: q.date, items: q.items, note: q.note, oil: q.oil, replaceTs: q.replaceTs, known: q.known || null });
+          } catch (e) {
+            if (Date.now() - q.sentAt < 1500) { delete q.sentAt; cacheUnsynced(); }   // never left the phone
+            throw e;
+          }
+        }
+        for (const ts of Object.keys(unsynced.mealDeletes)) { await postJson({ action: "deleteMeal", token: APP_TOKEN, ts: +ts }); sent = true; }
+        if (hasUnsyncedMeals()) await checkMeals();
+      }
+      if (!hasUnsyncedExtras() && !_againX) break;
+    }
+  } catch (e) { /* offline or blocked: everything is still on the list */ }
+  finally { _syncingX = false; }
+  syncFinished();
+  if (sent && mealStage === "idle" && ["meals", "home", "nutrition"].includes(currentTab)) renderIfIdle();
+}
+function retryUnsynced() {
+  if (hasUnsynced() && !_syncing) syncToSheet();
+  if (hasUnsyncedExtras() && !_syncingX) syncExtras();
+}
 // Small status button beside the title; hidden when everything is on the sheet
 function updateSyncPill() {
   const el = document.getElementById("syncPill");
   if (!el) return;
   const n = unsyncedCount();
-  const txt = _syncing ? "Syncing…" : n ? `${n} not synced · Retry` : _justSynced ? "Synced ✓" : "";
+  const busy = _syncing || _syncingX;
+  const txt = busy ? "Syncing…" : n ? `${n} not synced · Retry` : _justSynced ? "Synced ✓" : "";
   el.textContent = txt;
-  el.className = "syncpill" + (txt ? " on" : "") + (n && !_syncing ? " wait" : "");
+  el.className = "syncpill" + (txt ? " on" : "") + (n && !busy ? " wait" : "");
   el.onclick = retryUnsynced;
 }
 window.addEventListener("online", retryUnsynced);
@@ -2522,12 +2649,15 @@ function cacheMeals() {
 }
 // A getMeals / boot payload: the recent meals, the window they cover, and daily totals
 function applyMealsPayload(payload) {
-  meals = mapMealRows(payload.meals);
+  const list = mapMealRows(payload.meals);
+  meals = list;
   mealsFrom = payload.mealsFrom ? String(payload.mealsFrom).slice(0, 10) : null;
+  settleMeals(list, isCovered);
+  meals = overlayMeals(list, d => isCovered(d) || !mealsFrom);
   Object.keys(dayExtra).forEach(d => { if (isCovered(d)) delete dayExtra[d]; });
   cacheMeals();
   applyDaily(payload.daily);
-  learnMeals(meals, m => isCovered(m.date));
+  learnMeals(list, m => isCovered(m.date));
 }
 
 // ---------- Usual meals (one tap to log again) ----------
@@ -2542,7 +2672,7 @@ function cacheUsuals() { try { localStorage.setItem(USUALS_KEY, JSON.stringify(u
 function learnMeals(list, replaces) {
   const have = new Set(list.map(m => +m.ts));
   usualMeals = usualMeals.filter(m => !have.has(+m.ts) && !replaces(m))
-    .concat(list.map(m => ({ ts: m.ts, date: m.date, label: m.label, kcal: m.kcal, protein: m.protein, items: m.items })))
+    .concat(list.map(m => ({ ts: m.ts, date: m.date, label: m.label, kcal: m.kcal, protein: m.protein, items: m.items, sugar: m.sugar, satfat: m.satfat })))
     .sort((a, b) => b.ts - a.ts).slice(0, 120);
   cacheUsuals();
 }
@@ -2566,24 +2696,31 @@ function usualsHtml() {
 function wireUsuals() {
   view.querySelectorAll("[data-usual]").forEach(b => b.onclick = () => relogMeal(+b.dataset.usual, mealDay || isoToday()));
 }
-// Send the same foods and grams again. The sheet still estimates it, so the old
-// figures go along as a note to keep the result close to last time.
+// Log the same meal again with the figures it had last time: no new estimate, and
+// it works with no signal. (An older Code.gs ignores `known` and re-estimates,
+// so the old figures also go along as a note.)
 function relogMeal(ts, date) {
   const m = usualMeals.find(x => +x.ts === +ts) || meals.find(x => +x.ts === +ts) || Object.values(dayExtra).flat().find(x => +x.ts === +ts);
   if (!m) return;
   if (mealStage !== "idle") { mealHint("Finish or cancel the meal you're adding first."); return; }
-  if (navigator.onLine === false) { mealHint("No signal — try again when you're online."); return; }
-  resetPendingMeal();
-  mealDeleteTs = null; mealOpenTs = null;
-  pendingTs = Date.now();
-  pendingDate = date;
-  pendingItems = m.items && m.items.length
-    ? m.items.map(it => ({ name: it.name || "", qty: it.grams || 1, unit: it.grams ? "g" : "serving" }))
-    : [{ name: m.label || "", qty: 1, unit: "serving" }];
-  pendingOil = "none";      // any oil the first estimate added is already a line item
-  pendingNote = `Repeat of an earlier meal, "${m.label}", estimated at ${m.kcal} kcal and ${m.protein} g protein. Keep the same name and figures.`;
-  confirmMeal();
+  const has = m.items && m.items.length;
+  const total = k => Math.round(m.items.reduce((a, it) => a + (+it[k] || 0), 0) * 10) / 10;
+  const known = +m.kcal > 0 ? {
+    label: m.label, kcal: +m.kcal, protein: +m.protein || 0, items: has ? m.items : null,
+    sugar: m.sugar != null ? m.sugar : has ? total("added_sugar_g") : null,
+    satfat: m.satfat != null ? m.satfat : has ? total("sat_fat_g") : null
+  } : null;
+  queueMeal({
+    ts: Date.now(), date, label: m.label || "meal", known, oil: "none", replaceTs: null,   // any oil is already a line item
+    items: has ? m.items.map(it => ({ name: it.name || "", qty: it.grams || 1, unit: it.grams ? "g" : "serving" }))
+               : [{ name: m.label || "", qty: 1, unit: "serving" }],
+    note: `Repeat of an earlier meal, "${m.label}", estimated at ${m.kcal} kcal and ${m.protein} g protein. Keep the same name and figures.`
+  });
+  mealDeleteTs = null; mealOpenTs = null; mealDay = date;
+  renderMeals();
+  mealHint(navigator.onLine === false ? "Logged on this phone ✓ — will sync when you're back online" : "Logged ✓");
   window.scrollTo(0, 0);
+  syncExtras();
 }
 // Once per device: read the last few logged days so the list isn't empty at first
 async function seedUsuals() {
@@ -2658,13 +2795,6 @@ function pollDetect(ts, tries) {
   });
 }
 
-function postFinalize(ts, date, items, note, oil, replaceTs) {
-  try {
-    fetch(SHEET_SYNC_URL, { method: "POST", mode: "no-cors",
-      headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body: JSON.stringify({ action: "finalizeMeal", token: APP_TOKEN, ts, date, items, note, oil, replaceTs }) });
-  } catch (e) {}
-}
 // Wait for a just-estimated meal to land in the sheet. Recent days come back with
 // the normal meal list; older days are re-read on their own.
 function pollForMeal(ts, date, tries, cb) {
@@ -2674,7 +2804,7 @@ function pollForMeal(ts, date, tries, cb) {
     if (!err && payload && Array.isArray(payload.meals)) {
       const found = payload.meals.find(r => +r[0] === ts);
       if (found) {
-        if (oldDay) { dayExtra[date] = mapMealRows(payload.meals); delete dayLoad[date]; learnMeals(dayExtra[date], m => m.date === date); }
+        if (oldDay) setDayMeals(date, payload.meals);
         else applyMealsPayload(payload);
         cb(null, found); return;
       }
@@ -2688,7 +2818,7 @@ function fetchMealDay(date) {
   if (!SHEET_SYNC_URL || dayLoad[date] === "loading") return;
   dayLoad[date] = "loading";
   jsonp(SHEET_SYNC_URL + "?action=getMealsDay&date=" + encodeURIComponent(date), (err, payload) => {
-    if (!err && payload && Array.isArray(payload.meals)) { dayExtra[date] = mapMealRows(payload.meals); delete dayLoad[date]; learnMeals(dayExtra[date], m => m.date === date); }
+    if (!err && payload && Array.isArray(payload.meals)) setDayMeals(date, payload.meals);
     else dayLoad[date] = "error";
     if (["meals", "home", "nutrition"].includes(currentTab)) renderIfIdle();
   });
@@ -2718,6 +2848,7 @@ async function onMealPhoto(e) {
   if (!f) return;
   if (!SHEET_SYNC_URL) { mealHint("Sheet sync isn't set up."); return; }
   if (!APP_TOKEN) { mealHint("Set your APP_TOKEN in the code first."); return; }
+  if (navigator.onLine === false) { e.target.value = ""; mealHint("Photos need signal. Add it manually and it'll be estimated later."); return; }
   mealDeleteTs = null;
   let b64;
   try { b64 = await fileToCompressedBase64(f, 1024, 0.7); }
@@ -2771,19 +2902,25 @@ function confirmMeal() {
   if (!pendingItems.length) { mealHint("Add at least one food first."); return; }
   const ts = pendingTs, date = pendingDate || mealDay || isoToday();
   const items = pendingItems.slice(), note = pendingNote, oil = pendingOil, replaceTs = pendingReplaceTs;
+  // On the unsynced list first, so it survives lost signal or the app closing
+  queueMeal({ ts, date, items, note, oil, replaceTs, known: null, label: items.map(it => it.name).join(", ") });
+  if (navigator.onLine === false) {
+    mealStage = "idle"; resetPendingMeal(); renderMeals();
+    mealHint("Saved on this phone ✓ — will be estimated when you're back online");
+    return;
+  }
   mealStage = "estimating";
   renderMeals();
-  postFinalize(ts, date, items, note, oil, replaceTs);
+  syncExtras();
   pollForMeal(ts, date, 12, (err) => {
     if (pendingTs !== ts) return;
     mealStage = "idle"; resetPendingMeal();
     if (!err) mealOpenTs = ts;     // show the new breakdown straight away
     else {
-      if (mealsFrom && date < mealsFrom) delete dayExtra[date];   // re-read the day next time
-      setTimeout(refreshMeals, 8000);
+      setTimeout(() => { if (mealsFrom && date < mealsFrom) fetchMealDay(date); else refreshMeals(); }, 8000);
     }
     showMeals();
-    if (err) mealHint("Still estimating — it'll appear here shortly.");
+    if (err) mealHint(unsynced.meals[ts] ? "No estimate yet. The meal is saved on this phone and will keep trying." : "");
   });
 }
 
@@ -2795,23 +2932,20 @@ function cancelMeal() {
 // Remove a meal locally + on the sheet. localStorage updates immediately;
 // the sheet delete keeps it from reappearing on the next refresh.
 function deleteMeal(ts) {
+  const m = meals.find(x => +x.ts === +ts) || Object.values(dayExtra).flat().find(x => +x.ts === +ts);
+  const q = unsynced.meals[ts];
+  delete unsynced.meals[ts];
+  if (SHEET_SYNC_URL && m && (!q || q.sentAt)) unsynced.mealDeletes[+ts] = m.date;   // never sent = nothing to delete there
+  cacheUnsynced();
   meals = meals.filter(m => +m.ts !== +ts);
   usualMeals = usualMeals.filter(m => +m.ts !== +ts); cacheUsuals();
   Object.keys(dayExtra).forEach(d => { dayExtra[d] = dayExtra[d].filter(m => +m.ts !== +ts); });
   cacheMeals();
   mealDeleteTs = null;
-  pushMealDelete(ts);
   renderMeals();
+  updateSyncPill();
+  syncExtras();
 }
-function pushMealDelete(ts) {
-  if (!SHEET_SYNC_URL) return;
-  try {
-    fetch(SHEET_SYNC_URL, { method: "POST", mode: "no-cors",
-      headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body: JSON.stringify({ action: "deleteMeal", token: APP_TOKEN, ts }) });
-  } catch (e) { /* offline — local copy is already updated */ }
-}
-
 // One item's figures, each kept on one line ("9.6 g sat fat" never splits)
 function itemFigures(it) {
   const parts = [it.kcal + " kcal", it.protein_g + " g protein"];
@@ -3002,14 +3136,15 @@ function mealEntryHtml(m) {
   if (+m.ts === +mealOpenTs) {
     brk = `<div class="me-break">` + (m.items && m.items.length
       ? m.items.map(it => `<div class="mb-row"><span class="mb-name">${escHtml(it.name)}${it.grams ? " · " + it.grams + " g" : ""}</span><span class="mb-val">${itemFigures(it)}</span></div>`).join("")
-      : `<div class="mb-none">No item breakdown — this meal was logged before itemised estimates.</div>`)
-      + `<button class="me-edit" data-mealedit="${m.ts}">Edit &amp; re-estimate</button>
-        <button class="me-edit" data-mealagain="${m.ts}">Log again today</button></div>`;
+      : `<div class="mb-none">${m.pending ? "The breakdown appears once the meal has synced." : "No item breakdown — this meal was logged before itemised estimates."}</div>`)
+      + (m.pending ? "</div>" : `<button class="me-edit" data-mealedit="${m.ts}">Edit &amp; re-estimate</button>
+        <button class="me-edit" data-mealagain="${m.ts}">Log again today</button></div>`);
   }
   return `<div class="mealentry tap" data-mealopen="${m.ts}">
     <div class="me-top"><span class="me-label">${escHtml(m.label || "meal")}</span>
       <span class="me-right"><span class="me-time">${tt}</span><button class="me-del" data-mealdel="${m.ts}" aria-label="Delete meal">✕</button></span></div>
     <div class="me-macros"><span class="me-mac"><b>${m.kcal || "–"}</b> kcal</span><span class="me-mac"><b>${m.protein || "–"}</b> g protein</span>${m.sugar != null ? `<span class="me-mac"><b>${Math.round(m.sugar)}</b> g sugar</span>` : ""}${m.satfat != null ? `<span class="me-mac"><b>${Math.round(m.satfat)}</b> g sat fat</span>` : ""}</div>
+    ${m.pending ? `<div class="me-wait">${m.kcal ? "Not on your sheet yet" : "Waiting for an estimate"}</div>` : ""}
     ${brk}
   </div>`;
 }
@@ -3060,7 +3195,7 @@ function renderMealDay(date) {
   } else if (!list.length) {
     html += `<div class="mdempty">Nothing logged for this day yet.</div>`;
   } else {
-    list.slice().sort((a, b) => a.ts - b.ts).forEach(m => { html += mealEntryHtml(m); });
+    list.filter(m => !(mealStage === "estimating" && +m.ts === +pendingTs)).sort((a, b) => a.ts - b.ts).forEach(m => { html += mealEntryHtml(m); });
   }
 
   view.innerHTML = html;
@@ -3310,8 +3445,8 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) chec
 
 // ---------- Boot ----------
 (async () => {
-  await load();
   loadUnsynced();
+  await load();
   overlayUnsynced();
   updateSyncPill();
   loadUsuals();
