@@ -547,14 +547,37 @@ var OIL_TEXT_ = {
   unsure: "Cooking method unknown. Assume typical home or takeaway cooking for these dishes and add any likely oil or butter as its own item."
 };
 
+// Is this meal already in the sheet? The app re-sends a meal it couldn't confirm,
+// so the same ts must never be added twice.
+function mealExists_(ts) {
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("Meals");
+  if (!sh || sh.getLastRow() < 2) return false;
+  var col = sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues();
+  for (var i = col.length - 1; i >= 0; i--) {
+    var c = col[i][0];
+    if ((c instanceof Date ? c.getTime() : Number(c)) === Number(ts)) return true;
+  }
+  return false;
+}
+
+// b.known = { label, kcal, protein, sugar, satfat, items }: a meal logged again.
+// Its figures are saved as they are, with no Claude call.
 function handleFinalize_(b) {
   if (!tokenOK_(b.token)) return text_("bad token");
+  if (mealExists_(b.ts)) return text_("ok");
   var list = (b.items || []).map(function (it) {
     return "- " + it.qty + " " + (it.unit || "") + " " + it.name;
   }).join("\n");
   var oil = OIL_TEXT_[b.oil] || OIL_TEXT_.unsure;
   var est, items = [], kcal = "", protein = "", sugar = "", satfat = "", label = "couldn't estimate";
-  try {
+  var known = (b.known && Number(b.known.kcal) > 0) ? b.known : null;
+  if (known) {
+    var fig = function (v) { return (v === "" || v == null || isNaN(Number(v))) ? "" : Number(v); };
+    items = Array.isArray(known.items) ? known.items : [];
+    kcal = fig(known.kcal); protein = fig(known.protein); sugar = fig(known.sugar); satfat = fig(known.satfat);
+    label = String(known.label || "meal");
+    est = { raw: "logged again, no new estimate", model: "none" };
+  } else try {
     var prompt = "You are a careful nutrition estimator. Estimate calories, protein, added sugar and saturated fat for each item in this meal.\n" +
       "Items:\n" + list + "\n\nRules:\n" +
       "- Amounts in g or ml are measured: use them exactly as given.\n" +
@@ -593,6 +616,7 @@ function handleFinalize_(b) {
     est = { raw: String(err), model: "none" };
   }
 
+  if (mealExists_(b.ts)) return text_("ok");      // a second copy landed while Claude was thinking
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sh = ss.getSheetByName("Meals");
   if (!sh) { sh = ss.insertSheet("Meals"); sh.appendRow(["timestamp", "date", "label", "kcal", "protein_g", "photo_url", "raw", "uid", "items", "added_sugar_g", "sat_fat_g"]); }
